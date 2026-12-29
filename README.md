@@ -1,45 +1,52 @@
 # hazard-map-tile-pipeline
 
-ハザードマップ（浸水想定区域）のシェープファイル・GeoJSON から、
-産総研「グリッドPNGタイル」仕様に適合する XYZ ラスタータイルを生成するパイプライン。
+ハザードマップ系データから、**パレットPNGタイル**と**数値PNGタイル**を自動生成するパイプライン。
+シェープファイルや GeoJSON などのポリゴンを入力し、産総研「グリッドPNGタイル」仕様に沿った XYZ タイルとメタデータを出力する。
 
-**検査 → 前処理 → ラスタライズ → 符号化 → タイル生成 → メタデータ** までを設定ファイル 1 枚で通す。
+[公開デモを開く](https://shiwaku.github.io/hazard-map-tile-pipeline/) · [使い方](#使い方) · [名古屋市での検証](#名古屋市での検証) · [設定例](config/)
 
-- 入力の属性を検査し、**離散ランクか実数値かを判定して出力形式を決める**
-- 出力は **パレットPNGタイル**（凡例 JSON 付き）または **数値PNGタイル**（係数・オフセット付き）
-- メッシュサイズを頂点座標の間隔から実測し、**最大ズームレベルを自動決定**する
-- 生成したタイルが仕様に適合しているかを検証するツールを同梱する
+## 対応するデータと出力形式
 
-**デモ: https://shiwaku.github.io/hazard-map-tile-pipeline/**
-（同梱サンプル 4 構成。`main` に push するたびに CI がパイプラインを通して作り直している）
+**浸水深と浸水継続時間は実データで検証済み。**
+同じ指標でも、元データが区分コードを持つか、実数値を持つかで、選べる出力形式が変わる。
+震度、津波の浸水開始時間、液状化などへの拡張は [Issue #8](https://github.com/shiwaku/hazard-map-tile-pipeline/issues/8) で要件を整理している。
 
-## 出力形式は入力データの性質で決まる
+| 元の属性値 | パレットPNG（色から区分を読む） | 数値PNG（RGBから値を読む） |
+|---|---|---|
+| 区分コード（`rank`） | コードに対応する色を付ける | 元の実数値を復元できないため指定不可 |
+| 実数値（`depth`） | しきい値で区分して色を付ける | 指定した単位と精度で符号化する |
 
-これがこのパイプラインの中心にある考え方。災害種別（洪水・津波・高潮）ではなく、
-**元データが浸水深をどう持っているか**で出力形式が決まる。
+例えば浸水深が 2.34 m の場合、[浸水深の8区分](colors/water-depth-8rank.json)で作ったパレットPNGからは「1.0 m以上3.0 m未満」、数値PNGからは「2.34 m」を読み取れる。
+両形式が必要な場合は、同じ入力に対して `DATASET_ID` と出力設定を分けて実行する。
 
-| 元データ | パレットPNG | 数値PNG |
-|----------|:----------:|:-------:|
-| 離散ランク（整数コード） | ○ | **×** |
-| 浸水深の実数値（m） | ○ | ○ |
+- `VALUE_KIND=depth` は浸水継続時間を含む実数値用の設定名。`TILE_TYPE=auto` は `rank` なら `palette`、`depth` なら `numeric` を選ぶ。
+- パレットPNGには配色と区分を定義した `RANK_DEF`、数値PNGには単位 `NUM_UNIT`、刻み幅 `NUM_FACTOR`、オフセット `NUM_OFFSET` を指定する。
+- 属性名や値の分布だけでは指標の意味と単位を確定できない。[設定テンプレート](config/sample.conf.example)と検査結果 `output/<id>/inspect/report.md` を元データの仕様と照合する。
 
-制約は片側だけ。
+## 名古屋市での検証
 
-- **ランクからは実数値を復元できない**ので、ランクデータを数値PNGにしても意味がない。
-  `TILE_TYPE="numeric"` を指定してもエラーで止まる。
-- **実数値はしきい値でランクに分類できる**ので、どちらの出力も選べる。
-  `TILE_TYPE` で選ぶ（`auto` の既定は `numeric`＝実数値をそのまま保持する側）。
+[名古屋市の洪水ハザードマップ](https://data.bodik.jp/dataset/231002_0200030000_35)（令和7年8月時点、CC BY 4.0）を加工し、市全域で元のメッシュと生成物を照合した。
+**元の座標系（EPSG:2449）を保つことで、元の1メッシュとラスタライズ直後の1画素の四隅が一致した。**
+GDAL 3.13.4、`RASTER_GRID=auto`、`MESH_SIZE=auto` で確認した。
 
-判定は `01_inspect.sh` が属性の型と値の分布から行い、根拠を
-`output/<id>/inspect/report.md` に残す。設定で上書きできる。
+| 確認項目 | 浸水深 | 浸水継続時間 |
+|---|---:|---:|
+| 元メッシュとラスタの1画素 | 5 m × 5 m | 25 m × 25 m |
+| 照合したメッシュ数 | 15,831,785 | 974,880 |
+| 四隅の位置ずれ | 0 m | 0 m |
+| 数値PNGの刻み幅 | 0.0001 m | 0.01分 |
+| 出力ズームレベル | 9〜18 | 9〜15 |
+| 最大ズームでの数値・区分・透過の不一致 | 0 件 | 0 件 |
+| 生成枚数（各形式） | 39,318 枚 | 1,509 枚 |
 
-> **公開データの実情**: 洪水浸水想定区域の公開データは、国土数値情報も多くの
-> 都道府県公開分も浸水深をランクコードで持っている。実数値の原典は浸水想定区域図データ
-> 電子化ガイドラインの `MAXALL`（最大包絡）で、**都道府県が自らの管理河川について
-> これをそのまま公開している例がある**（同梱サンプルの石川県はこれ）。
-> 一方、利根川・荒川のような**国管理の大河川の本川は実数値が公開されていない**ため、
-> 「実数値」と「大河川」は公開データでは両立しない。
-> パイプラインは災害種別を区別しない（入力の性質だけで分岐する）。
+**名古屋市のデータでは既定の2倍で十分だった。** 同じラスタから縦横を2倍と20倍に拡大し、両形式・全ズームのPNGを比較したところ、81,654組すべてのファイルがバイト単位で一致した。
+拡大前にメッシュの位置がずれていると、倍率を上げてもずれは残る。
+
+- **単位**　名古屋市の配布ファイルでは、どちらも属性名が `max_dur`。継続時間の単位は属性に明記がなく、市の公式図と照合して「分」と判断した。分の値を分類する際はしきい値も分に合わせる。同梱の[時間単位の凡例](colors/flood-duration-7rank.json)をそのまま使うと誤った区分になる。
+- **位置**　最終的なXYZタイルでは、各画素の中心が入る元メッシュを基準に照合した。メッシュの境界付近では、クリック位置と画素中心が別のメッシュに入る場合がある。
+- **公開範囲**　公開デモは宇治川と犀川の4構成。名古屋市の原本と生成タイルはリポジトリと公開デモに含めていない。
+
+[全件照合の手順と結果（#7）](https://github.com/shiwaku/hazard-map-tile-pipeline/issues/7) · [2倍と20倍の比較（#9）](https://github.com/shiwaku/hazard-map-tile-pipeline/issues/9) · [格子の修正（#10）](https://github.com/shiwaku/hazard-map-tile-pipeline/pull/10)
 
 ## 必要なもの
 
@@ -65,6 +72,8 @@ python3 -c 'from osgeo import gdal; print(gdal.VersionInfo("RELEASE_NAME"))'
 ```
 
 ## 使い方
+
+### 宇治川のサンプルを変換する
 
 ```bash
 # 1. 設定を作る
@@ -93,16 +102,39 @@ cd viewer && npm ci && npm run build && cd ..
 `output/` を `/data` として直接読むのでコピーも要らず、パイプラインを回してリロードすれば
 新しいタイルセットが一覧に出る。
 
-途中からやり直す場合:
+### 手元のデータを変換する
+
+[設定テンプレート](config/sample.conf.example)を参考に、入力先と出力先、値を読み取る属性を設定する。
+次は名古屋市の浸水継続時間を数値PNGにする例。展開したシェープファイル一式を `data/nagoya-duration/` に置き、リポジトリのルートで実行する。
 
 ```bash
-./scripts/run_pipeline.sh config/sample.conf --from 3          # ラスタライズ以降
-./scripts/run_pipeline.sh config/sample.conf --from 2 --to 4
+cat > config/nagoya-duration.conf <<'EOF'
+DATASET_ID="nagoya-duration"
+SRC_DIR="data/nagoya-duration"
+VALUE_FIELD="max_dur"
+VALUE_KIND="depth"
+TILE_TYPE="numeric"
+RASTER_GRID="auto"
+MESH_SIZE="auto"
+UPSCALE=2
+NUM_FACTOR=0.01
+NUM_OFFSET=0
+NUM_UNIT="min"
+ATTRIBUTION="名古屋市 洪水ハザードマップ（令和7年8月時点） https://data.bodik.jp/dataset/231002_0200030000_35 CC BY 4.0 を加工"
+EOF
+
+./scripts/01_inspect.sh config/nagoya-duration.conf
+# output/nagoya-duration/inspect/report.md で属性と格子を確認してから続行する
+./scripts/run_pipeline.sh config/nagoya-duration.conf --from 2
+python3 tools/validate_tiles.py output/nagoya-duration/tiles
 ```
 
-**更新前の中間ファイルがある場合は Step 1 から再実行する。**
-入力・格子・ズーム・係数・凡例の変更時にも再生成が必要。
-`RESUME=true` は同じ入力と設定で中断したタイル生成の再開に限る。
+浸水深では `DATASET_ID` と `SRC_DIR` を浸水深用に分け、`NUM_UNIT="m"`、`NUM_FACTOR=0.0001` に変更する。
+`NUM_UNIT` は単位の表記に使う。元の数値を分から時間に換算する機能はない。
+
+**旧版からの更新時や入力・格子・ズーム・係数・凡例の変更時は Step 1 から再実行する。**
+途中のステップから実行する場合は `--from`、終了位置を指定する場合は `--to` を使う。
+`RESUME=true` は、同じ入力と設定で中断したタイル生成を再開するときだけ指定する。
 
 ### 回帰テスト
 
@@ -117,16 +149,9 @@ node --experimental-strip-types --test tests/viewer.test.mjs
 
 ## 公開（GitHub Pages）
 
-https://shiwaku.github.io/hazard-map-tile-pipeline/
-
-`.github/workflows/pages.yml` が `main` への push のたびに、同梱サンプル 4 構成で
-Step 0〜5 を通し、生成物を Pages にデプロイする。**タイルはリポジトリに置かない。**
-`output/` はテストデータであって配布物ではないので、毎回 CI で作り直している。
-デモの公開とパイプラインの end-to-end 確認を 1 本で兼ねる形になっていて、
-`validate_tiles.py` が落ちればデプロイもされない。PR は検証とビルドまで行う。
-
-公開されるのはタイルとビューワだけで、`inspect/`（検査レポート）と
-`work/`（中間ラスター）は含めない。この切り分けは `build_site.sh` がやる:
+[公開デモ](https://shiwaku.github.io/hazard-map-tile-pipeline/) では、[GitHub Actions](.github/workflows/pages.yml) が `main` への push ごとに同梱サンプル4構成のタイルを作り直す。
+PR ではテスト・タイル生成・仕様検査・ビルドまで実行し、公開は行わない。
+公開対象はタイル、メタデータ、ビューワ。`inspect/`（検査レポート）と `work/`（中間ラスタ）は除外する。
 
 ```bash
 cd viewer && npm ci && npm run build && cd ..
@@ -147,7 +172,7 @@ CI は国土数値情報（`nlftp.mlit.go.jp`）と石川県サイトから ZIP 
 ```
 （Step 0）ZIP を取得して data/<id>/ に展開           00_fetch_data.sh（任意）
   │
-data/<id>/*.shp | *.geojson
+data/<id>/  ポリゴン（.shp / .geojson / .json / .gpkg / .fgb）
   │
   ├─ Step 1  01_inspect.sh     検査（属性の型・値の分布・CRS・メッシュ間隔）
   │                            → 値属性・値の種別・タイル種別・メッシュ・最大ZL を決定
@@ -157,15 +182,16 @@ data/<id>/*.shp | *.geojson
   │                            実数値→パレットの場合はここでランクに分類する
   │                            出力: output/<id>/work/prepared.gpkg（列 `_value`）
   │
-  ├─ Step 3  03_rasterize.sh   ラスタライズ（gdal_rasterize）＋ nearest で2倍拡大
-  │                            出力: output/<id>/work/value_hires.tif
+  ├─ Step 3  03_rasterize.sh   元の解像度でラスタライズ → 最近傍法で拡大（既定2倍）
+  │                            出力: output/<id>/work/value.tif → value_hires.tif
   │
   ├─ Step 4  04_make_tiles.sh  パレット着色または数値を RGBA に符号化
   │                            投影格子は XYZ に整列 → gdal raster tile
   │                            出力: output/<id>/tiles/{z}/{x}/{y}.png
   │
-  └─ Step 5  05_make_metadata.sh  tiles.json（TileJSON）＋ legend.json（JSON凡例）
-                                  出力: output/<id>/tiles/{tiles.json,legend.json}
+  └─ Step 5  05_make_metadata.sh  TileJSONと凡例を生成
+                                  出力: output/<id>/tiles/tiles.json
+                                        legend.json はパレットPNGのみ
 
 （ビューワ）serve.sh が output/datasets.json を作り、viewer/dist を output/ に配置
 ```
@@ -176,9 +202,8 @@ Step 2 以降は `inputs.json` の判定結果だけを読み、判定をやり�
 
 ## 同梱サンプルでの実行実績
 
-4 つとも公開データで、`auto` 任せ（`TILE_TYPE` を除く）で通ることを確認している。
-4 つは「**入力データの値の性質**」×「**出力するタイル形式**」の組み合わせを
-ひと通り見せる構成になっていて、2 つずつのペアがそれぞれ別のことを示している。
+宇治川の2構成では、浸水深と浸水継続時間の区分コードを扱う。
+犀川の2構成では、同じ浸水深の実数値から数値PNGとパレットPNGを作る。
 
 | | `ksj-flood-ujigawa` | `ksj-duration-ujigawa` | `ishikawa-saigawa-numeric` | `ishikawa-saigawa-palette` |
 |---|---|---|---|---|
@@ -198,32 +223,17 @@ Step 2 以降は `inputs.json` の判定結果だけを読み、判定をやり�
 
 ### `ishikawa-saigawa-*` — 同じ入力から別形式を出す
 
-設定の差は `TILE_TYPE` と `RANK_DEF` の 2 行だけ。**実数値の入力なら数値PNGも
-パレットPNGも選べる**ことの実例になっている。同じ画素をクリックすると、
-numeric は `2.34 m` のような実数を、palette は `1.0〜3.0m未満` を返す。
-
-パレットPNGにすると**実数は復元できなくなる**（2.34 という値は色に潰れる）。
-値そのものを配りたいなら numeric、地図として読ませたいなら palette を選ぶ。
-なお numeric は色に意味が無いので、そのまま重ねても地図としては読めない
-（画面上は青一色に見える）。
-
-洪水で実数値の浸水深が手に入る公開データは限られる。国土数値情報も多くの
-都道府県公開分もランクコードしか持たず、実数値の原典である `MAXALL`（最大包絡）は
-都道府県が自らの管理河川について公開している例があるだけで、利根川・荒川のような
-**国管理の大河川の本川は公開されていない**。石川県は 27 河川ぶんの `MAXALL` を
-シェープファイルのまま出しているので、そのまま通せる。
+[数値PNGの設定](config/ishikawa-saigawa-numeric.conf.example)では浸水深を 0.01 m 刻みで保持する。
+[パレットPNGの設定](config/ishikawa-saigawa-palette.conf.example)では `TILE_TYPE=palette` とし、`RANK_DEF` に浸水深の8区分を指定する。
+数値PNGの色は数値を符号化したもので、地図上の色分けにはパレットPNGを使う。
 
 ### `ksj-*` — 同じZIPの別属性は別データセットにする
 
-どちらも離散ランクなので出力はパレットPNG一択で、`TILE_TYPE="numeric"` と
-書けばエラーで止まる。浸水深（`A31a_205`、単位 m）と浸水継続時間
-（`A31a_305`、単位 h）は意味も凡例も別物なので、1 データセットにまとめてはいけない。
+宇治川の `A31a_205` は浸水深の区分コード、`A31a_305` は浸水継続時間の区分コード。
+例えば後者の `1` は「12時間未満」を表す。元の時間を示す数値としては使えない。
+同じ河川でもメッシュはそれぞれ 5 m と 10 m なので、最大ズームも 18 と 17 に分かれる。
 
-同じ河川・同じZIPでも**メッシュは 5m と 10m で違う**。Step 1 が頂点間隔から
-それぞれを実測するので、最大ZLも 18 と 17 に分かれる。案件ごとに手で
-指定しなくても揃うことの実例でもある。
-
-## 案件差の自動吸収
+## 自動判定する項目
 
 案件ごとに違う値は、設定に `auto` と書けば実データから判定する。
 判定根拠は必ず `output/<id>/inspect/report.md` に残るので、鵜呑みにせず確認してから流すこと。
@@ -235,7 +245,7 @@ numeric は `2.34 m` のような実数を、palette は `1.0〜3.0m未満` を�
 | `VALUE_FIELD="auto"` | 既知の属性名（`A31a_205` 等、`tools/inspect_inputs.py` の `FIELD_HINTS`）に一致するものを優先。無ければ値が変化する数値型属性を推定 |
 | `VALUE_KIND="auto"` | 整数値で 32 種類以下・値域 0〜32 ならランク、それ以外は実数値 |
 | `TILE_TYPE="auto"` | rank → palette、depth → numeric |
-| `MESH_SIZE="auto"` | ポリゴン頂点の座標間隔の最頻値を実測し、細分メッシュの規定値に突き合わせる |
+| `MESH_SIZE="auto"` | 頂点の間隔を調べる。投影格子では全頂点とファイル間の格子の整合も検査する |
 | `MAX_ZOOM="auto"` | ネイティブZL ＋ `MAX_ZOOM_MARGIN`（既定3）、`MAX_ZOOM_CAP`（既定18）でクリップ |
 
 ファイル間で CRS・値属性・値の種別が食い違う場合はエラーで止める。国土数値情報の
@@ -312,27 +322,22 @@ res(z) = 156543.033928 × cos(φ) / 2^z   [m/px]
 なので `round(log2(res(0) / mesh))` で求まる。既定はこれに 3 段足して
 （＝メッシュ 1 辺が約 8px になる）、18 でクリップする。
 
-5m メッシュなら北緯 33.5° でネイティブ ZL15 → 最大 ZL18 になり、
-「メッシュサイズにかかわらず原則 ZL18」という運用と一致する。
-10m メッシュでは ZL17 になるので、18 に揃えたい場合は `MAX_ZOOM=18` を明示する。
+北緯35°では 5 m メッシュが最大 ZL18、10 m が ZL17、25 m が ZL15 になる。
+手動で指定する場合は `MAX_ZOOM` を設定する。
 
-### メッシュサイズは頂点座標の間隔から実測する
+### メッシュサイズの測り方
 
-浸水想定区域のポリゴンはメッシュ境界に沿って作られるため、頂点の x 座標・y 座標は
-メッシュ間隔の格子に載る。隣り合う相異なる座標値の差の最頻値がメッシュ 1 辺になる。
+メッシュ境界に沿ったポリゴンの頂点から、隣り合う異なる座標値の差を集計する。
+経緯度格子では角度、メートル単位の投影格子では距離を使う。
 
-実測例（宇治川）: 経度差の最頻値 0.225″、緯度差の最頻値 0.150″
-→ 浸水想定区域図データ電子化ガイドライン（共通編 表10）の細分メッシュ 1/200 ＝ 5m メッシュ。
+| 入力の例 | 頂点間隔 | ラスタライズ時の格子 |
+|---|---|---|
+| 宇治川・浸水深 | 経度 0.225″ × 緯度 0.150″ | EPSG:4326、約 5 m 相当 |
+| 名古屋市・浸水深 | 東西 5 m × 南北 5 m | EPSG:2449、5 m 四方 |
+| 名古屋市・浸水継続時間 | 東西 25 m × 南北 25 m | EPSG:2449、25 m 四方 |
 
-これは設定で書かせるより実測したほうがよい。**同じ河川でもデータ種別によって
-メッシュが違う**ためで、宇治川では想定最大規模が 5m メッシュ、浸水継続時間が
-10m メッシュ（0.45″×0.30″）だった。ガイドラインが「浸水深は原則5mメッシュ、
-時間・流速に関するデータは計算メッシュサイズ」と定めていることと一致する。
-結果として最大ZLも 18 と 17 で変わる。
-
-平面直角座標系の入力ではメートルで検出し、細分メッシュの規定値に突き合わせる。
-**ラスタライズの格子は常に細分メッシュの規定値（秒）に載せる**ので、
-元データが平面直角座標系でも出力は標準の格子に揃う。
+投影格子を保持する場合、角度への換算は行わない。
+XYZタイル用の座標変換は、ラスタライズと拡大、RGBAへの変換を終えた後に行う。
 
 ### 凡例の色は一意でなければならない
 
@@ -367,10 +372,7 @@ res(z) = 156543.033928 × cos(φ) / 2^z   [m/px]
 
 ## ビューワ
 
-`viewer/` は MapLibre GL JS の Vite アプリ。姉妹リポジトリ
-[aerial-photo-tile-pipeline](https://github.com/shiwaku/aerial-photo-tile-pipeline) ではなく、
-[mlit-urban-planning-converter](https://github.com/shiwaku/mlit-urban-planning-converter) の
-ビューワを土台にして、レイヤー部分をラスタータイル用に差し替えている。
+`viewer/` は MapLibre GL JS と Vite で構築した、タイルの表示と地点照会のためのビューワ。
 
 - `output/` 以下の全タイルセットを 1 レイヤーずつ並べる（`datasets.json` から自動列挙）
 - **地点の照会は表示中の縮尺にかかわらず最大ズームの画素を使う**。縮小表示の色と異なる場合がある。
@@ -418,11 +420,10 @@ res(z) = 156543.033928 × cos(φ) / 2^z   [m/px]
 - `r' = r`（`r < 2^7`）または `r - 2^8`（`r ≧ 2^7`）、`v = f (2^16 r' + 2^8 g + b) + o`
 - 係数 `f` とオフセット `o` は `tiles/tiles.json` の `datapng.numeric` に書く。
   これが無いと受け取り側は画素値から値を復元できない
-- 既定は `f = 0.01`（cm 単位。地理院標高タイルと同じ）。
-  24 ビット符号付き整数なので表現範囲は ±83,886.07
+- 既定の `f = 0.01`、`o = 0` では、表現範囲は −83,886.08 〜 83,886.07。単位が m なら 1 cm 刻みになる
 
-`tools/encode_numeric.py` の符号化は、負値・無効値・24 ビット境界（±83886.07 @ f=0.01）
-を含む往復テストで一致を確認している。
+[符号化処理](tools/encode_numeric.py)では、`(v - o) / f` を最も近い整数に丸めて符号付き24ビットで格納する。
+数値の 0 は有効値として扱える。無効な画素は透明になる。
 
 ## ディレクトリ構成
 
@@ -446,8 +447,10 @@ res(z) = 156543.033928 × cos(φ) / 2^z   [m/px]
 │   ├── serve.sh         … ローカルプレビュー
 │   ├── build_site.sh    … 公開用サイトの組み立て（_site/）
 │   └── lib/common.sh    … 設定ロード・既定値・ログ
+├── tests/                    … 投影格子・タイルの画素位置・ビューワの回帰テスト
 ├── tools/
 │   ├── inspect_inputs.py  … 入力検査・auto 値の解決
+│   ├── align_xyz.py       … 投影格子を最大ズームのXYZ画素に合わせる
 │   ├── rankdef.py         … ランク定義 → カラーマップ / 凡例 / 分類SQL
 │   ├── encode_numeric.py  … 実数値ラスター → 数値PNG の RGBA
 │   ├── make_metadata.py   … tiles.json / legend.json
