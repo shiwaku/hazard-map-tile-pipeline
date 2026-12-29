@@ -321,6 +321,7 @@ function buildToggles(): void {
 }
 
 function setLayerVisible(def: DatasetDef, on: boolean): void {
+  clearPointQuery()
   def.on = on
   if (on) ensureLayer(def)
   else removeLayer(def)
@@ -408,18 +409,28 @@ function setBase(next: Basemap): void {
 // 表示中のデータセットを最前面から順に見て、最初に「不透明な画素」が当たったものを採る。
 // どれも透明なら最前面のものの結果（無効値）を出す。
 let popup: maplibregl.Popup | null = null
+let queryId = 0
+
+// レイヤー切り替えや再クリックで、前の吹き出しと読み込み中の照会を無効にする。
+function clearPointQuery(): void {
+  queryId++
+  const old = popup
+  popup = null
+  old?.remove()
+  setMarker(null)
+}
 
 map.on('click', async (e) => {
+  clearPointQuery()
+  const id = queryId
   const defs = visibleDatasets()
-  if (!defs.length) {
-    setMarker(null)
-    return
-  }
+  if (!defs.length) return
   setMarker(e.lngLat)
 
   let chosen: { def: DatasetDef; px: Awaited<ReturnType<typeof readPixel>> } | null = null
   for (const def of [...defs].reverse()) {
     const px = await readPixel(def, e.lngLat.lng, e.lngLat.lat)
+    if (id !== queryId) return
     if (!chosen) chosen = { def, px }
     if (px && px.a !== 0) {
       chosen = { def, px }
@@ -428,11 +439,6 @@ map.on('click', async (e) => {
   }
   if (!chosen) return
 
-  if (popup) {
-    const old = popup
-    popup = null
-    old.remove()
-  }
   const p = new maplibregl.Popup({ closeButton: true, maxWidth: '320px' })
     .setLngLat(e.lngLat)
     .setHTML(popupHtml(chosen.def, chosen.px))
