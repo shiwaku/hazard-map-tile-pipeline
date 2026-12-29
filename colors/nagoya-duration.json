@@ -1,0 +1,19 @@
+{
+  "id": "nagoya-duration",
+  "title": "名古屋市 洪水 浸水継続時間",
+  "unit": "min",
+  "kind": "rank",
+  "nodata_rank": 0,
+  "ranks": [
+    {"rank": 1, "title": "12時間未満", "min": 0, "max": 720, "rgb": [160, 210, 255]},
+    {"rank": 2, "title": "12時間以上1日未満", "min": 720, "max": 1440, "rgb": [0, 65, 255]},
+    {"rank": 3, "title": "1日以上3日未満", "min": 1440, "max": 4320, "rgb": [250, 245, 0]},
+    {"rank": 4, "title": "3日以上1週間未満", "min": 4320, "max": 10080, "rgb": [255, 153, 0]},
+    {"rank": 5, "title": "1週間以上2週間未満", "min": 10080, "max": 20160, "rgb": [255, 40, 0]},
+    {"rank": 6, "title": "2週間以上", "min": 20160, "max": null, "rgb": [180, 0, 104]}
+  ],
+  "source": [
+    "名古屋市 洪水ハザードマップ 南区 令和7年8月時点（区分） https://www.city.nagoya.jp/_res/projects/default_project/_page_/001/036/300/a1hm-kozui12minami.pdf",
+    "配色は同梱の凡例を参考にした独自配色。"
+  ]
+}

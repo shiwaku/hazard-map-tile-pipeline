@@ -16,7 +16,7 @@ args=(
   --outdir "$TILES_DIR"
   --tile-url "$TILE_URL"
   --tile-format "$TILE_FORMAT"
-  --name "$DATASET_ID"
+  --name "${DATASET_NAME:-$DATASET_ID}"
 )
 [[ -n "$DESCRIPTION" ]] && args+=(--description "$DESCRIPTION")
 [[ -n "$ATTRIBUTION" ]] && args+=(--attribution "$ATTRIBUTION")

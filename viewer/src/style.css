@@ -281,6 +281,9 @@ body {
 .toggle .t-label {
   /* flex:1 にすると i ボタンが行の右端へ離れてしまうため自然幅（名前の直後に i が付く） */
   flex: 0 1 auto;
+  /* 長い日本語名では「名古屋市」と指標名の間で折り返す。 */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   min-width: 0;
   font-size: 13px;
 }

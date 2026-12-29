@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
   <title>ハザードマップビューワ</title>
-  <meta name="description" content="ハザードマップのパレットPNG・数値PNGを表示し、地点の値や区分を読み取るビューワ" />
+  <meta name="description" content="ハザードマップのPMTilesやXYZタイルを表示し、地点の値や区分を読み取るビューワ" />
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2a78d6" />
   <link rel="icon" type="image/png" href="icons/favicon-32.png" />
@@ -45,13 +45,13 @@
 
       <p class="hint">
         地図をクリックすると、その地点のタイル画素から値を読み取ります。<br />
-        パレットPNGは色から凡例項目を、数値PNGは RGB から実数を復元します。
+        色分けを見るときは区分レイヤー、値を調べるときは数値レイヤーを選びます。
       </p>
     </div>
 
     <footer class="panel-foot">
       タイルは <a href="https://github.com/shiwaku/hazard-map-tile-pipeline" target="_blank" rel="noopener">hazard-map-tile-pipeline</a> で生成<br />
-      仕様: 産総研 <a href="https://gsj-seamless.jp/labs/datapng/gridpngtileSpec.html" target="_blank" rel="noopener">グリッドPNGタイル</a><br />
+      値の符号化は産総研 <a href="https://gsj-seamless.jp/labs/datapng/gridpngtileSpec.html" target="_blank" rel="noopener">グリッドPNGタイル</a><br />
       背景: 国土地理院 最適化ベクトルタイル / 全国最新写真<br />
       <span id="build-ver" class="build-ver"></span>
     </footer>

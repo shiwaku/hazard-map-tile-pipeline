@@ -53,6 +53,7 @@ RESUME="false"                      # 同一の入力・設定で中断から再
 
 # ---- メタデータ --------------------------------------------------------------
 
+DATASET_NAME=""                     # ビューワの表示名（空欄なら DATASET_ID）
 TILE_URL=""                         # 省略時は ./{z}/{x}/{y}.png
 DESCRIPTION=""
 ATTRIBUTION=""

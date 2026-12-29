@@ -10,6 +10,10 @@
 | 宇治川の浸水継続時間の区分コード | パレットPNG | [浸水継続時間の7区分](../config/ksj-duration-ujigawa.conf.example) |
 | 犀川の浸水深の実数値 | 数値PNG | [0.01 m刻み](../config/ishikawa-saigawa-numeric.conf.example) |
 | 同じ犀川の実数値 | パレットPNG | [浸水深の8区分](../config/ishikawa-saigawa-palette.conf.example) |
+| 名古屋市の浸水深（5 mメッシュ） | パレットPNG | [浸水深の7区分](../config/nagoya-depth-palette.conf.example) |
+| 同じ浸水深の実数値 | 数値PNG | [0.0001 m刻み](../config/nagoya-depth-numeric.conf.example) |
+| 名古屋市の浸水継続時間（25 mメッシュ） | パレットPNG | [継続時間の6区分](../config/nagoya-duration-palette.conf.example) |
+| 同じ継続時間の実数値 | 数値PNG | [0.01分刻み（単位は推定）](../config/nagoya-duration-numeric.conf.example) |
 
 例えば犀川の 2.34 m の地点では、数値PNGで「2.34 m」、パレットPNGで「1.0 m以上3.0 m未満」を読み取れます。
 宇治川の継続時間のコード `1` は「12時間未満」を表します。コードだけから実際の時間は求められません。
@@ -25,6 +29,7 @@
 |---|---|
 | `SRC_DIR` / `SRC_PATTERN` | 入力フォルダと、対象ファイル名に含まれる文字列。空欄のパターンは対象形式の全ファイルに一致 |
 | `DATASET_ID` | 出力先 `output/<id>/` の名前。同じ名前で再実行すると既定ではタイルを作り直す |
+| `DATASET_NAME` | ビューワでの表示名。省略時は `DATASET_ID` を表示 |
 | `VALUE_FIELD` | 読み取る属性名。複数の数値列があるときは明示する |
 | `VALUE_KIND` | 区分コードなら `rank`、時間を含む実数値なら `depth`。小さな整数の実測値は `depth` を明示する |
 | `TILE_TYPE` | `auto` では `rank` が `palette`、`depth` が `numeric`。実数値を色分けする場合は `palette` |
@@ -34,32 +39,17 @@
 
 ### 名古屋市の浸水継続時間を数値PNGにする
 
-[名古屋市の洪水ハザードマップ](https://data.bodik.jp/dataset/231002_0200030000_35)から浸水継続時間のシェープファイル一式を取得し、`data/nagoya-duration/` に展開します。
-市の配布属性に単位の明記はありません。ここでは[市の公式図との照合](validation.md#名古屋市での検証)に基づき、分として扱います。
-
-`config/nagoya-duration.conf` に次の内容を保存します。
+[名古屋市の洪水ハザードマップ](https://data.bodik.jp/dataset/231002_0200030000_35)の継続時間を取得して変換します。
+配布属性には単位の明記がないため、[市の公式図との照合](validation.md#名古屋市での検証)に基づき分として扱います。
 
 ```bash
-DATASET_ID="nagoya-duration"
-SRC_DIR="data/nagoya-duration"
-VALUE_FIELD="max_dur"
-VALUE_KIND="depth"
-TILE_TYPE="numeric"
-RASTER_GRID="auto"
-MESH_SIZE="auto"
-UPSCALE=2
-NUM_FACTOR=0.01
-NUM_OFFSET=0
-NUM_UNIT="min"
-ATTRIBUTION="名古屋市 洪水ハザードマップ（令和7年8月時点） https://data.bodik.jp/dataset/231002_0200030000_35 CC BY 4.0 を加工"
+conf=config/nagoya-duration-numeric.conf.example
+./scripts/00_fetch_data.sh "$conf"
+./scripts/run_pipeline.sh "$conf"
 ```
 
-```bash
-./scripts/run_pipeline.sh config/nagoya-duration.conf
-```
-
-浸水深も属性名は `max_dur` です。入力先と出力先を分け、浸水深には `NUM_UNIT="m"` と `NUM_FACTOR=0.0001` を使います。
-継続時間を色分けする場合は、分に合わせたしきい値を用意します。例えば12時間の境界は720分です。[同梱の継続時間の凡例](../colors/flood-duration-7rank.json)は時間単位です。
+浸水深と継続時間はどちらも属性名が `max_dur` です。設定例では入力フォルダを指標ごとに分け、同じ指標の2形式で元データを共有します。
+[名古屋市の継続時間の凡例](../colors/nagoya-duration.json)は分単位で、12時間の境界には720を指定しています。浸水深・継続時間とも区分は市の公式図に合わせ、配色は独自に設定しています。
 
 ## 自動判定を確認する
 
@@ -85,15 +75,23 @@ ATTRIBUTION="名古屋市 洪水ハザードマップ（令和7年8月時点） 
 
 ## 地図で見る
 
-ローカルでビューワを使う場合は Node.js 22 と npm を用意します。初回とビューワ変更時にビルドします。
+[実行環境](../README.md#準備)に加えて Node.js 22 と npm を用意します。初回とビューワ変更時にビルドします。
 
 ```bash
 (cd viewer && npm ci && npm run build)
 ./scripts/serve.sh
 ```
 
-[ローカル地図](http://localhost:8080/)でレイヤーを選んで「この範囲へ」を押し、地図をクリックします。
-`serve.sh` は `output/` 以下の全タイルセットを表示します。別のポートを使う場合は `./scripts/serve.sh 9000` のように指定します。
+[ローカル地図](http://127.0.0.1:8080/)でレイヤーを選んで「この範囲へ」を押し、地図をクリックします。
+`serve.sh` は `output/` の各タイルセットを可逆WebPのPMTilesにまとめ、全画素を元PNGと照合してから配信します。別のポートを使う場合は `./scripts/serve.sh 9000` のように指定します。
+
+- 変換せずに作成済みの `_site/` を再表示するには `(cd viewer && npm run preview -- --outDir ../_site --port 8080)` を実行します。
+- 変換前のXYZタイルを確認するには `(cd viewer && npm run dev)` で[開発用の地図](http://localhost:8000/)を開きます。
+- PMTilesだけを作成する場合は `python3 tools/pack_pmtiles.py output _site` を実行します。`_site/<DATASET_ID>.pmtiles` と `_site/datasets.json` が生成されます。
+
+URLに `?layer=データセットID` を付けると、指定したレイヤーだけを表示して開けます。ローカルで名古屋市の[浸水深](http://127.0.0.1:8080/?layer=nagoya-depth-palette)・[浸水継続時間](http://127.0.0.1:8080/?layer=nagoya-duration-palette)を開くには、対応するタイルを先に生成してください。指定がない場合や該当するIDがない場合は先頭のレイヤーを表示します。
+
+画面で名古屋市を選ぶには、「全OFF」を押してから「名古屋市 浸水深（区分）」または「名古屋市 浸水継続時間（区分）」を有効にし、「この範囲へ」を押します。地点の数値を調べるときは同じ指標の「（m）」または「（分・推定）」に切り替えてください。
 
 値の照会には表示倍率にかかわらず最大ズームの画素を使います。縮小表示の色と異なる場合や、境界付近で画素中心が隣の区画に入る場合があります。
-数値PNGのRGBは値の符号化に使うため、区分を色で確認するにはパレットPNGを選びます。
+数値レイヤーではRGBに値を符号化しているため、表示色は浸水の程度を表しません。

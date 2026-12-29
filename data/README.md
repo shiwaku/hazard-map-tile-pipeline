@@ -25,9 +25,9 @@ GeoJSON、GeoPackage、FlatGeobufのポリゴンも使えます。
 |---|---|---|
 | 宇治川の浸水深・浸水継続時間 | 国土交通省 [国土数値情報 A31a（2025年度）](https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-A31a-2025.html) | CC BY 4.0 |
 | 犀川の浸水深 | 石川県 [洪水浸水想定区域図オープンデータ](https://www.pref.ishikawa.lg.jp/kasen/sinsui-m/opendata.html) | サンプルでは石川県を出典として記載。再配布時は県の利用条件を確認 |
-| 名古屋市の全件照合 | 名古屋市 [洪水ハザードマップ](https://data.bodik.jp/dataset/231002_0200030000_35)（令和7年8月時点） | CC BY 4.0。加工して検証に使用 |
+| 名古屋市の浸水深・浸水継続時間 | 名古屋市 [洪水ハザードマップ](https://data.bodik.jp/dataset/231002_0200030000_35)（令和7年8月時点） | CC BY 4.0。加工してタイルを生成。継続時間は[分と推定](../docs/validation.md#単位と公開範囲) |
 
-[公開デモ](https://shiwaku.github.io/hazard-map-tile-pipeline/)に収録するのは宇治川と犀川です。
+[公開デモ](https://shiwaku.github.io/hazard-map-tile-pipeline/)用の設定は宇治川・犀川・名古屋市の計8レイヤーです。
 `scripts/00_fetch_data.sh` は設定の `FETCH_URL` からZIPを取得し、同じファイル名のキャッシュがあれば再利用します。
 
 [Apache License 2.0](../LICENSE) はパイプラインのコードに適用されます。元データは配布元の利用条件に従います。

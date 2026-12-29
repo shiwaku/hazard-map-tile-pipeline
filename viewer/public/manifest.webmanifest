@@ -1,7 +1,7 @@
 {
   "name": "ハザードマップビューワ",
   "short_name": "ハザードマップ",
-  "description": "ハザードマップのパレットPNG・数値PNGを表示し、地点の値や区分を読み取るビューワ",
+  "description": "ハザードマップのPMTilesやXYZタイルを表示し、地点の値や区分を読み取るビューワ",
   "lang": "ja",
   "start_url": "./",
   "scope": "./",

@@ -1,0 +1,20 @@
+{
+  "id": "nagoya-depth",
+  "title": "名古屋市 洪水 浸水深",
+  "unit": "m",
+  "kind": "rank",
+  "nodata_rank": 0,
+  "ranks": [
+    {"rank": 1, "title": "0.3 m未満", "min": 0, "max": 0.3, "rgb": [255, 255, 179]},
+    {"rank": 2, "title": "0.3 m以上0.5 m未満", "min": 0.3, "max": 0.5, "rgb": [247, 245, 169]},
+    {"rank": 3, "title": "0.5 m以上1 m未満", "min": 0.5, "max": 1, "rgb": [248, 225, 166]},
+    {"rank": 4, "title": "1 m以上3 m未満", "min": 1, "max": 3, "rgb": [255, 216, 192]},
+    {"rank": 5, "title": "3 m以上5 m未満", "min": 3, "max": 5, "rgb": [255, 183, 183]},
+    {"rank": 6, "title": "5 m以上10 m未満", "min": 5, "max": 10, "rgb": [255, 145, 145]},
+    {"rank": 7, "title": "10 m以上", "min": 10, "max": null, "rgb": [242, 133, 201]}
+  ],
+  "source": [
+    "名古屋市 洪水ハザードマップ 南区 令和7年8月時点（区分） https://www.city.nagoya.jp/_res/projects/default_project/_page_/001/036/300/a1hm-kozui12minami.pdf",
+    "配色は同梱の凡例を参考にした独自配色。"
+  ]
+}

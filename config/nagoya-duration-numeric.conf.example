@@ -1,0 +1,12 @@
+DATASET_ID="nagoya-duration-numeric"
+DATASET_NAME="名古屋市 浸水継続時間（分・推定）"
+SRC_DIR="data/nagoya-duration"
+VALUE_FIELD="max_dur"
+VALUE_KIND="depth"
+TILE_TYPE="numeric"
+NUM_UNIT="min"
+NUM_FACTOR=0.01
+
+DESCRIPTION="名古屋市の洪水ハザードマップ。配布属性に単位の明記がないため、市の公式図との照合から分と推定。浸水継続時間を0.01分刻みで記録。"
+ATTRIBUTION="名古屋市 洪水ハザードマップ（令和7年8月時点） https://data.bodik.jp/dataset/231002_0200030000_35 （CC BY 4.0）を加工"
+FETCH_URL="https://data.bodik.jp/dataset/ccd176b4-c72e-488f-8c2b-c9b8458cb3be/resource/fbf509c2-277a-4316-8309-070e1e585089/download/flood_hazard_map-inundation_duration2.zip"

@@ -64,10 +64,14 @@ def validate_palette(tiles_dir, legend_path, ext="png", max_report=12):
         opaque = alpha == 255
         if not opaque.any():
             continue
-        rgb = a[..., :3][opaque]
-        uniq, counts = np.unique(rgb.reshape(-1, 3), axis=0, return_counts=True)
+        # 3列の行ソートを避け、RGBを1つの24ビット整数として数える。
+        rgb = a[..., 0].astype(np.uint32)
+        rgb = (rgb << 8) | a[..., 1]
+        rgb = (rgb << 8) | a[..., 2]
+        uniq, counts = np.unique(rgb[opaque], return_counts=True)
         for c, n in zip(uniq, counts):
-            key = (int(c[0]), int(c[1]), int(c[2]))
+            value = int(c)
+            key = (value >> 16, (value >> 8) & 255, value & 255)
             seen[key] += int(n)
             if key not in allowed:
                 bad_colors[key] += int(n)

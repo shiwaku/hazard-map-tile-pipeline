@@ -141,6 +141,7 @@ class ProjectedGrid(unittest.TestCase):
             self.assertEqual((ds.RasterXSize, ds.RasterYSize), (SIDE, SIDE))
         tiles = dst / "tiles"
         tj = json.loads((tiles / "tiles.json").read_text(encoding="utf-8"))
+        self.assertEqual(tj["name"], kind)
         self.assertEqual(tj["maxzoom"], zoom)
         self.assertTrue(130 < tj["bounds"][0] < 140 and 30 < tj["bounds"][1] < 40)
         expected = expected_tiles(origin, step, zoom, kind)
@@ -171,7 +172,9 @@ class ProjectedGrid(unittest.TestCase):
 
     def test_explicit_geographic_grid(self):
         make_grid(self.root / "data/grid.shp", (-25000, -95000), 5)
-        dst = self.pipeline("numeric", 18, "RASTER_GRID=geographic")
+        dst = self.pipeline("numeric", 18, "RASTER_GRID=geographic", 'DATASET_NAME="浸水深（m）"')
+        tj = json.loads((dst / "tiles/tiles.json").read_text(encoding="utf-8"))
+        self.assertEqual(tj["name"], "浸水深（m）")
         with gdal.Open(str(dst / "work/value.tif")) as ds:
             self.assertEqual(ds.GetSpatialRef().GetAuthorityCode(None), "4326")
             self.assertAlmostEqual(ds.GetGeoTransform()[1], 0.225 / 3600)
