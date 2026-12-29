@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Step 4: タイル生成。
 #
-#   palette: ランクラスター → gdaldem color-relief -exact_color_entry → gdal2tiles
-#   numeric: 実数値ラスター → tools/encode_numeric.py で RGBA に符号化 → gdal2tiles
+#   palette: ランクラスター → gdaldem color-relief -exact_color_entry → gdal raster tile
+#   numeric: 実数値ラスター → tools/encode_numeric.py で RGBA に符号化 → gdal raster tile
 #
 # 縮小方法は既定 near。average / bilinear を使うと、下位ZLのタイルに
 # 「凡例に無い色」や「元の値と対応しない画素値」が現れて、どちらの仕様からも外れる。
@@ -11,8 +11,15 @@
 STEP_NAME="04_make_tiles"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 load_config "${1:-}"
-require_cmd gdal2tiles.py
+require_cmd gdal
 require_python_gdal
+[[ "$TILE_RESAMPLING" == "near" || "$TILE_RESAMPLING" == "nearest" ]] \
+  || die "値と階級を保持するため TILE_RESAMPLING は near を指定すること"
+[[ "$TILE_FORMAT" == "png" ]] || die "パレット・数値タイルには TILE_FORMAT=png を指定すること"
+grid_srs="$(decision grid_srs)"
+[[ -n "$grid_srs" ]] || die "格子の CRS が無い。Step 1 から実行すること"
+log "$(gdal --version) / Python GDAL $(python3 -c 'from osgeo import gdal; print(gdal.VersionInfo("RELEASE_NAME"))')"
+log "ラスタライズ用 CRS=$grid_srs / UPSCALE=$UPSCALE"
 
 tile_type="$(decision tile_type)"
 min_zoom="$(decision min_zoom)"
@@ -38,22 +45,26 @@ else
     --factor "$NUM_FACTOR" --offset "$NUM_OFFSET" --src-nodata -9999
 fi
 
-rm -rf "$TILES_DIR"
-mkdir -p "$TILES_DIR"
+if [[ "$grid_srs" != "EPSG:4326" ]]; then
+  run python3 "$TOOLS_DIR/align_xyz.py" "$RGBA" "$WORK_DIR/xyz.vrt" --zoom "$max_zoom"
+  RGBA="$WORK_DIR/xyz.vrt"
+fi
 
 tile_args=(
-  --xyz
-  -z "${min_zoom}-${max_zoom}"
-  -r "$TILE_RESAMPLING"
-  --processes="$PROCESSES"
-  -w none
-  -x
+  --tiling-scheme WebMercatorQuad --convention xyz --format PNG --tile-size 256
+  --min-zoom "$min_zoom" --max-zoom "$max_zoom"
+  --resampling nearest --overview-resampling nearest
+  --num-threads "$PROCESSES" --webviewer none --skip-blank
 )
-[[ "$TILE_FORMAT" != "png" ]] && tile_args+=(--tiledriver="$(echo "$TILE_FORMAT" | tr '[:lower:]' '[:upper:]')")
-[[ "$RESUME" == "true" ]] && tile_args+=(-e)
-
-run gdal2tiles.py "${tile_args[@]}" "$RGBA" "$TILES_DIR"
+if [[ "$RESUME" == "true" ]]; then
+  tile_args+=(--resume)
+else
+  rm -rf "$TILES_DIR"
+fi
+mkdir -p "$TILES_DIR"
+run gdal raster tile "${tile_args[@]}" "$RGBA" "$TILES_DIR"
 
 n="$(find "$TILES_DIR" -name "*.${TILE_FORMAT}" | wc -l)"
+[[ "$n" -gt 0 ]] || die "有効な PNG タイルが無い"
 size="$(du -sh "$TILES_DIR" | cut -f1)"
 log "完了: $n タイル / $size （$TILES_DIR）"

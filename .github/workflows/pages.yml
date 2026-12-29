@@ -3,7 +3,7 @@
 #
 # output/ はテストデータなのでリポジトリには持たず、毎回ここで作り直す。
 # つまりこのワークフローはデモの公開と、パイプラインの end-to-end 確認を兼ねている。
-# 外部サイト（国土数値情報・福島県）からのダウンロードに依存するので、
+# 外部サイト（国土数値情報・石川県）からのダウンロードに依存するので、
 # 配信元の URL が変わればここで落ちる。落ちた場合はデプロイされないだけで、
 # 前回公開分はそのまま残る。
 
@@ -12,23 +12,24 @@ name: Pages
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
-# デプロイに必要な最小限。checkout は読めれば足りる。
+# PR のビルドは読み取りのみ。デプロイ権限は deploy ジョブだけに付ける。
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 # 公開は 1 本ずつ。走行中のデプロイは中断しない（途中で止めると公開物が壊れる）。
 concurrency:
-  group: pages
+  group: ${{ github.event_name == 'pull_request' && format('test-{0}', github.event.number) || 'pages' }}
   cancel-in-progress: false
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
+      GDAL_VERSION: '3.13.4'
       # 公開する同梱サンプル。config/*.conf.example をそのまま使う。
       # sample.conf.example は雛形（DATASET_ID が空）なので含めない。
       DATASETS: >-
@@ -39,27 +40,37 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # gdal-bin: ogr2ogr / gdal_rasterize / gdalwarp / gdaldem / gdal2tiles.py
-      # python3-gdal: tools/*.py が使う osgeo バインディング
-      # numpy: encode_numeric.py と validate_tiles.py / pil: validate_tiles.py
-      - name: GDAL と Python の依存を入れる
+      # タイル生成時の位置とリサンプリングを検証した GDAL にそろえる。
+      - name: GDAL の CLI と Python バインディングを同じ環境に入れる
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            gdal-bin python3-gdal python3-numpy python3-pil
+          prefix="$RUNNER_TEMP/hazard-gdal"
+          "$CONDA/bin/conda" create -y --prefix "$prefix" --override-channels -c conda-forge \
+            python=3.12 "gdal=$GDAL_VERSION" "libgdal-core=$GDAL_VERSION" numpy pillow
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+          echo "PROJ_DATA=$prefix/share/proj" >> "$GITHUB_ENV"
+          echo "GDAL_DATA=$prefix/share/gdal" >> "$GITHUB_ENV"
 
-      # 手元（GDAL 3.11 系）と CI（Ubuntu 同梱）ではバージョンが違う。
-      # 出力が変わったときに切り分けられるよう、必ずログに残す。
-      - name: バージョンを記録する
+      - name: バージョンを確認する
         run: |
-          gdalinfo --version
-          python3 -c "from osgeo import gdal; import numpy, PIL; print(f'osgeo {gdal.__version__} / numpy {numpy.__version__} / Pillow {PIL.__version__}')"
+          gdal --version | grep -F "GDAL $GDAL_VERSION "
+          python3 - <<'PY'
+          import os, numpy, PIL
+          from osgeo import gdal
+          print(f'osgeo {gdal.__version__} / numpy {numpy.__version__} / Pillow {PIL.__version__}')
+          assert gdal.VersionInfo("RELEASE_NAME") == os.environ["GDAL_VERSION"]
+          PY
+
+      - name: 投影格子と出力画素の位置を検査する
+        run: python3 tests/test_projected_grid.py -v
 
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: viewer/package-lock.json
+
+      - name: 地点照会と表示精度を検査する
+        run: node --experimental-strip-types --test tests/viewer.test.mjs
 
       # config/*.conf は .gitignore 済み（案件ごとの設定を持ち込まないため）。
       # 同梱サンプルは *.conf.example がそのまま通るので、コピーして使う。
@@ -94,10 +105,15 @@ jobs:
         run: ./scripts/build_site.sh _site
 
       - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
         with:
           path: _site
 
   deploy:
+    if: github.event_name != 'pull_request'
+    permissions:
+      pages: write
+      id-token: write
     needs: build
     runs-on: ubuntu-latest
     environment:

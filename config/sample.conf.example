@@ -14,8 +14,9 @@ SRC_PATTERN=""                      # ファイル名にこの文字列を含む
 # ---- 入力の解釈（auto で自動判定） -------------------------------------------
 
 SRC_SRS="auto"                      # 例: EPSG:6668 / EPSG:2451
-VALUE_FIELD="auto"                  # ランクまたは浸水深が入っている属性名
-VALUE_KIND="auto"                   # rank | depth | auto
+RASTER_GRID="auto"                  # auto は元の投影格子を保持。従来の経緯度格子は geographic
+VALUE_FIELD="auto"                  # ランクまたは実数値が入っている属性名
+VALUE_KIND="auto"                   # rank | depth（時間を含む実数値） | auto
 MESH_SIZE="auto"                    # メッシュ1辺のメートル数。例: 5 / 10
 
 # ---- 出力タイル --------------------------------------------------------------
@@ -29,7 +30,7 @@ TILE_TYPE="auto"
 RANK_DEF=""
 
 # 数値PNGのときの係数とオフセット。v = f * (2^16 r' + 2^8 g + b) + o
-# f=0.01 なら cm 単位で保持する意味になる（地理院標高タイルと同じ）。
+# 原値が m なら f=0.01 は 1 cm 刻み。入力に合わせて係数と単位を指定する。
 NUM_FACTOR=0.01
 NUM_OFFSET=0
 NUM_UNIT="m"
@@ -44,11 +45,11 @@ MAX_ZOOM_CAP=18
 # ---- 処理オプション ----------------------------------------------------------
 
 UPSCALE=2                           # ラスタライズ後の nearest 拡大倍率
-TILE_RESAMPLING="near"              # 下位ZLの縮小方法。原則 near のまま（README 参照）
+TILE_RESAMPLING="near"              # 最大ZL・下位ZLとも near または nearest
 TILE_FORMAT="png"
 MAKEVALID="true"                    # 無効ジオメトリを ogr2ogr -makevalid で直す
 PROCESSES=8
-RESUME="false"
+RESUME="false"                      # 同一の入力・設定で中断から再開するときだけ true
 
 # ---- メタデータ --------------------------------------------------------------
 

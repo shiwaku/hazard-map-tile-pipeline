@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Step 2: 前処理。入力を 1 つの GPKG にまとめ、CRS を EPSG:4326 に揃え、
+# Step 2: 前処理。入力を 1 つの GPKG にまとめ、検査で決めた格子の CRS に揃え、
 # 値属性を `_value` という固定名の整数（または実数）カラムに正規化する。
 #
 # 属性名は案件ごとにばらばらなので、ここで一度だけ正規化して以降を単純にする。
@@ -15,6 +15,9 @@ value_field="$(decision value_field)"
 value_kind="$(decision value_kind)"
 tile_type="$(decision tile_type)"
 src_srs="$(decision srs)"
+grid_srs="$(decision grid_srs)"
+[[ -n "$grid_srs" ]] || die "格子の CRS が無い。Step 1 から実行すること"
+log "入力 $src_srs → ラスタライズ用 $grid_srs"
 
 mkdir -p "$WORK_DIR"
 OUT_GPKG="$WORK_DIR/prepared.gpkg"
@@ -38,10 +41,13 @@ convert_one() {
   local src="$1" layer_name="$2" makevalid="$3" first="$4"
   local -a cmd=(ogr2ogr -f GPKG)
   [[ $first -eq 1 ]] || cmd+=(-update -append)
+  if [[ "$grid_srs" == "$src_srs" ]]; then
+    cmd+=(-a_srs "$grid_srs")
+  else
+    cmd+=(-s_srs "$src_srs" -t_srs "$grid_srs")
+  fi
   cmd+=(
     -nln "$LAYER"
-    -t_srs EPSG:4326
-    -s_srs "$src_srs"
     -nlt MULTIPOLYGON
     -dialect SQLITE
     -sql "SELECT geometry AS geom, $value_expr FROM \"$layer_name\" WHERE \"$value_field\" IS NOT NULL"
