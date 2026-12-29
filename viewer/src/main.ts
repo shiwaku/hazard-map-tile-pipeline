@@ -7,6 +7,7 @@ import {
   type DatasetDef,
   datapngOf,
   describe,
+  formatNumeric,
   legendFor,
   loadDatasets,
   opacityOf,
@@ -220,7 +221,7 @@ function legendMarkup(def: DatasetDef): string {
     const n = dp.numeric
     const range =
       n.value_min !== undefined && n.value_max !== undefined
-        ? `値域 ${n.value_min.toFixed(2)} 〜 ${n.value_max.toFixed(2)} ${n.unit}`
+        ? `値域 ${formatNumeric(n.value_min, n)} 〜 ${formatNumeric(n.value_max, n)} ${n.unit}`
         : `単位 ${n.unit}`
     return (
       `<div class="lg-note">数値PNG（画素値に実数を符号化）<br>` +
@@ -416,10 +417,9 @@ map.on('click', async (e) => {
   }
   setMarker(e.lngLat)
 
-  const zoom = map.getZoom()
   let chosen: { def: DatasetDef; px: Awaited<ReturnType<typeof readPixel>> } | null = null
   for (const def of [...defs].reverse()) {
-    const px = await readPixel(def, e.lngLat.lng, e.lngLat.lat, zoom)
+    const px = await readPixel(def, e.lngLat.lng, e.lngLat.lat)
     if (!chosen) chosen = { def, px }
     if (px && px.a !== 0) {
       chosen = { def, px }

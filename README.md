@@ -45,14 +45,24 @@
 
 | ツール | 用途 | 確認 |
 |--------|------|------|
-| GDAL 3.6+（`ogr2ogr` / `gdal_rasterize` / `gdaldem` / `gdal2tiles.py`） | 全ステップ | `gdal2tiles.py --help` |
-| Python 3.9+ ＋ GDAL バインディング（`osgeo`） | 検査・符号化 | `python3 -c "from osgeo import gdal"` |
+| GDAL 3.13.4（`ogr2ogr` / `gdal_rasterize` / `gdalwarp` / `gdaldem` / `gdal raster tile`） | 全ステップ | `gdal --version` |
+| Python 3.12 ＋ 同じ版の GDAL バインディング（`osgeo`） | 検査・符号化 | `python3 -c "from osgeo import gdal"` |
 | numpy | 数値PNGの符号化 | `python3 -c "import numpy"` |
 | Pillow | タイル検証（`validate_tiles.py`）のみ | `python3 -c "import PIL"` |
 | bash 4+ | スクリプト実行 | — |
-| Node.js 18+ ＋ npm | ビューワ（`viewer/`）のビルドのみ | `node -v` |
+| Node.js 22.6+ ＋ npm | ビューワのビルド・テスト | `node -v` |
 
 タイル生成だけならブラウザ用のビューワは不要で、Node.js も要らない。
+
+CI と同じ GDAL を使うには、次の環境を作成する。
+
+```bash
+conda create -n hazard-tiles --override-channels -c conda-forge \
+  python=3.12 gdal=3.13.4 libgdal-core=3.13.4 numpy pillow
+conda activate hazard-tiles
+gdal --version
+python3 -c 'from osgeo import gdal; print(gdal.VersionInfo("RELEASE_NAME"))'
+```
 
 ## 使い方
 
@@ -90,6 +100,21 @@ cd viewer && npm ci && npm run build && cd ..
 ./scripts/run_pipeline.sh config/sample.conf --from 2 --to 4
 ```
 
+**更新前の中間ファイルがある場合は Step 1 から再実行する。**
+入力・格子・ズーム・係数・凡例の変更時にも再生成が必要。
+`RESUME=true` は同じ入力と設定で中断したタイル生成の再開に限る。
+
+### 回帰テスト
+
+```bash
+python3 tests/test_projected_grid.py -v
+node --experimental-strip-types --test tests/viewer.test.mjs
+```
+
+投影格子のテストでは一時ディレクトリに5 m・25 mの格子を作り、Step 1〜5を実行する。
+最大ズームの全画素を、画素中心を元の座標系へ戻して求めた期待値と比較する。
+低ズームは子タイルとの対応を検査する。外部データの取得は不要。
+
 ## 公開（GitHub Pages）
 
 https://shiwaku.github.io/hazard-map-tile-pipeline/
@@ -98,7 +123,7 @@ https://shiwaku.github.io/hazard-map-tile-pipeline/
 Step 0〜5 を通し、生成物を Pages にデプロイする。**タイルはリポジトリに置かない。**
 `output/` はテストデータであって配布物ではないので、毎回 CI で作り直している。
 デモの公開とパイプラインの end-to-end 確認を 1 本で兼ねる形になっていて、
-`validate_tiles.py` が落ちればデプロイもされない。
+`validate_tiles.py` が落ちればデプロイもされない。PR は検証とビルドまで行う。
 
 公開されるのはタイルとビューワだけで、`inspect/`（検査レポート）と
 `work/`（中間ラスター）は含めない。この切り分けは `build_site.sh` がやる:
@@ -114,7 +139,7 @@ Pages はプロジェクトページなので `/hazard-map-tile-pipeline/` 配�
 ビューワは `base: './'` とタイルの相対URLで動くため、サブパスでもそのまま動く。
 
 CI は国土数値情報（`nlftp.mlit.go.jp`）と石川県サイトから ZIP を取りに行く。
-**唯一の外部依存はここで、配信元の URL が変わればビルドが落ちる。**
+配信元の URL が変わるとビルドが失敗する。
 落ちた場合はデプロイされないだけで、前回公開分はそのまま残る。
 
 ## パイプラインの構成
@@ -128,15 +153,15 @@ data/<id>/*.shp | *.geojson
   │                            → 値属性・値の種別・タイル種別・メッシュ・最大ZL を決定
   │                            出力: output/<id>/inspect/{inputs.json,report.md}
   │
-  ├─ Step 2  02_prepare.sh     前処理（EPSG:4326 化・ジオメトリ妥当化・値の正規化）
+  ├─ Step 2  02_prepare.sh     前処理（検査で決定した CRS・ジオメトリ妥当化・値の正規化）
   │                            実数値→パレットの場合はここでランクに分類する
   │                            出力: output/<id>/work/prepared.gpkg（列 `_value`）
   │
   ├─ Step 3  03_rasterize.sh   ラスタライズ（gdal_rasterize）＋ nearest で2倍拡大
   │                            出力: output/<id>/work/value_hires.tif
   │
-  ├─ Step 4  04_make_tiles.sh  palette: gdaldem color-relief → gdal2tiles
-  │                            numeric: RGBA 符号化 → gdal2tiles
+  ├─ Step 4  04_make_tiles.sh  パレット着色または数値を RGBA に符号化
+  │                            投影格子は XYZ に整列 → gdal raster tile
   │                            出力: output/<id>/tiles/{z}/{x}/{y}.png
   │
   └─ Step 5  05_make_metadata.sh  tiles.json（TileJSON）＋ legend.json（JSON凡例）
@@ -168,8 +193,7 @@ Step 2 以降は `inputs.json` の判定結果だけを読み、判定をやり�
 | 最大ZL | 18（ネイティブ15＋3） | 17（ネイティブ14＋3） | 18（ネイティブ15＋3） | 18 |
 | フィーチャ数 | 1,547 | 1,125 | 1,397,147 | 1,397,147 |
 | 元データ容量 | 1.5 MB | 同左 | 238 MB（ZIP 37 MB） | 同左 |
-| 生成タイル | 328 枚 / 1.1 MB | 112 枚 / 368 KB | 4,001 枚 / 23 MB | 4,001 枚 / 16 MB |
-| 所要時間 | 7 秒 | 3 秒 | 115 秒 | 114 秒 |
+| 生成タイル（GDAL 3.13.4） | 329 枚 | 112 枚 | 4,018 枚 | 4,018 枚 |
 | 検証 | PASS（凡例の6色中4色が出現） | PASS（7色中3色が出現） | PASS（復号値域 0.01〜6.41） | PASS（8色中6色が出現） |
 
 ### `ishikawa-saigawa-*` — 同じ入力から別形式を出す
@@ -207,13 +231,14 @@ numeric は `2.34 m` のような実数を、palette は `1.0〜3.0m未満` を�
 | 設定 | `auto` の判定内容 |
 |------|-----------------|
 | `SRC_SRS="auto"` | 入力に埋め込まれた CRS を使う。無ければエラーで止める（推測しない） |
+| `RASTER_GRID="auto"` | メートル単位の投影格子はその座標系で保持し、地理座標系は経緯度格子を使う |
 | `VALUE_FIELD="auto"` | 既知の属性名（`A31a_205` 等、`tools/inspect_inputs.py` の `FIELD_HINTS`）に一致するものを優先。無ければ値が変化する数値型属性を推定 |
 | `VALUE_KIND="auto"` | 整数値で 32 種類以下・値域 0〜32 ならランク、それ以外は実数値 |
 | `TILE_TYPE="auto"` | rank → palette、depth → numeric |
 | `MESH_SIZE="auto"` | ポリゴン頂点の座標間隔の最頻値を実測し、細分メッシュの規定値に突き合わせる |
 | `MAX_ZOOM="auto"` | ネイティブZL ＋ `MAX_ZOOM_MARGIN`（既定3）、`MAX_ZOOM_CAP`（既定18）でクリップ |
 
-ファイル間で値属性や値の種別が食い違う場合はエラーで止める。国土数値情報の
+ファイル間で CRS・値属性・値の種別が食い違う場合はエラーで止める。国土数値情報の
 都道府県 ZIP には想定最大規模（`A31a_205`）・浸水継続時間（`A31a_305`）・
 家屋倒壊等氾濫想定区域（`A31a_405`）が同居しており、
 これらは意味も凡例も別物なので 1 データセットにまとめてはいけない。
@@ -231,7 +256,7 @@ numeric は `2.34 m` のような実数を、palette は `1.0〜3.0m未満` を�
 `near` はどのバンドも同じ元ピクセルを採るため、色の組み合わせが崩れない。
 `average` / `bilinear` はチャンネルを独立に混ぜるので中間色が生まれる。
 
-同梱サンプルで `TILE_RESAMPLING="average"` にして実測した結果:
+旧版で `TILE_RESAMPLING="average"` を試した結果を示す。現行版は `near` または `nearest` のみ受け付ける。
 
 | | 出現した色 | 凡例外の画素 |
 |---|---|---|
@@ -239,17 +264,41 @@ numeric は `2.34 m` のような実数を、palette は `1.0〜3.0m未満` を�
 | `average` | 351 色 | **163,963 px / 347 色** |
 
 凡例外の画素は ZL9 から ZL18 まで全レベルに現れた（ZL18 で 81,781 px）。
-`gdal2tiles` は最大ZLのタイルを作るときにも `-r` を使うため、
-下位ZLだけの問題ではない。`tools/validate_tiles.py` はこれを検出する。
+`gdal raster tile` には `--resampling nearest` と `--overview-resampling nearest` の両方を指定する。
 
 `mode` は「最頻値」なので一見よさそうだが、GDAL はバンドごとに独立して計算するため、
 R は色Aから・G は色Bから、という組み合わせが生まれうる。使わない。
 
-### ラスタライズ後に nearest で 2 倍にする
+### 元データの1マスをラスタライズ後の1画素に合わせる
 
-メッシュ解像度のままタイル化すると、最大ZLで 1 メッシュが数ピクセルにしかならず、
-それ以上ズームしたときにブラウザ側の拡大補間でメッシュ境界がぼやける。
-先に nearest で細かくしておくと境界が保たれる。`UPSCALE` で変えられる。
+`RASTER_GRID=auto` では次のように格子を決める。
+
+- **地理座標系**では従来どおり EPSG:4326 の経緯度格子を使い、`-tap` で原点を合わせる。
+- **メートル単位の投影座標系**では元の座標系のまま、全入力の左下を基準に
+  `-te` で範囲を指定する。たとえば5 m四方の区画を5 m四方の1画素にする。
+  原点が0から5 mの整数倍だけ離れていない場合も元の境界を保てる。
+  `MESH_SIZE=auto` では軸に平行な正方格子を対象とし、全頂点とファイル間の原点・間隔を検査する。
+  重なりのない入力を用意する。重複区画の優先順位は決めない。
+
+規定外の間隔や格子状でない入力は `MESH_SIZE` を明示する。この場合は指定した
+解像度でラスタライズするので、元の1マスと1画素の対応は保証されない。
+旧版の経緯度格子を指定して比較する場合は `RASTER_GRID=geographic` とする。
+格子の決定は `inspect/inputs.json` の `grid_srs` と `grid_bounds` で確認できる。
+TileJSON の `bounds` はいずれも経緯度。
+
+### 拡大倍率とタイルの画素位置
+
+`UPSCALE=2` は1画素を縦横2倍に複製する。最初に別の区画を取り込むと、
+後から倍率を上げても正しい値には戻らない。[名古屋市での倍率比較](https://github.com/shiwaku/hazard-map-tile-pipeline/issues/9)
+では同じ中間格子からの2倍と20倍でPNGが一致したため、既定の2倍を維持した。
+
+投影格子は RGBA 化の後に `tools/align_xyz.py` が最大ズームのタイル外縁に合わせて
+EPSG:3857 の VRT を作る。最近傍法と `errorThreshold=0`（[gdalwarp の -et 0](https://gdal.org/en/stable/programs/gdalwarp.html#approximate-transformation)）
+で、画素の中心が属する区画を参照する。元の区画の境界上やその直近では、
+クリックした位置と画素中心が別の区画に入ることがある。
+
+実数値は単位に合わせて `NUM_UNIT`、`NUM_FACTOR`、`NUM_OFFSET` を指定する。
+たとえば0.0001 m刻みを保つには係数0.0001を使う。属性名から単位は判定しない。
 
 ### 最大ズームレベルの決め方
 
@@ -324,8 +373,9 @@ res(z) = 156543.033928 × cos(φ) / 2^z   [m/px]
 ビューワを土台にして、レイヤー部分をラスタータイル用に差し替えている。
 
 - `output/` 以下の全タイルセットを 1 レイヤーずつ並べる（`datasets.json` から自動列挙）
-- **クリックした地点のタイル画素を読んで値に戻す**。パレットPNGは色から
-  `legend.json` の凡例項目を引き、数値PNGは RGB から実数を復号する
+- **地点の照会は表示中の縮尺にかかわらず最大ズームの画素を使う**。縮小表示の色と異なる場合がある。
+  パレットPNGは色から
+  `legend.json` の凡例項目を引き、数値PNGは RGB から実数を復号し、係数・オフセットに合わせて小数桁を表示する
 - レイヤーごとの ON/OFF・不透明度・凡例・「この範囲へ」
 - 背景は 国土地理院 最適化ベクトルタイル（淡色）／全国最新写真 を切替
 - ライト／ダークテーマ（淡色スタイルは明度を反転してダーク化）
@@ -350,7 +400,7 @@ res(z) = 156543.033928 × cos(φ) / 2^z   [m/px]
 - **`fitBounds` は `duration: 0` で呼ぶ。** アニメーション中に `hash: true` の
   hashchange が割り込むと元の位置へ戻されることがある。
 - **タイルの 404 は「取得失敗」ではなく「値が無い」。** このパイプラインは
-  `gdal2tiles -x` で完全透明タイルを出力しないため、404 は無効値として扱う。
+  `gdal raster tile --skip-blank` で完全透明タイルを出力しないため、404 は無効値として扱う。
 
 ## 仕様への適合
 
@@ -453,5 +503,5 @@ res(z) = 156543.033928 × cos(φ) / 2^z   [m/px]
 - [洪水浸水想定区域図作成マニュアル（第4版）](https://www.mlit.go.jp/river/shishin_guideline/pdf/manual_kouzuishinsui_1710.pdf)
 - [国土数値情報 洪水浸水想定区域データ（河川単位）](https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-A31a-2025.html)
 - [ハザードマップポータルサイト オープンデータ配信](https://disaportal.gsi.go.jp/hazardmapportal/hazardmap/copyright/opendata.html)
-- [GDAL: gdal_rasterize](https://gdal.org/en/stable/programs/gdal_rasterize.html) / [gdaldem](https://gdal.org/en/stable/programs/gdaldem.html) / [gdal2tiles](https://gdal.org/en/stable/programs/gdal2tiles.html)
+- [GDAL: gdal_rasterize](https://gdal.org/en/stable/programs/gdal_rasterize.html) / [gdaldem](https://gdal.org/en/stable/programs/gdaldem.html) / [gdal raster tile](https://gdal.org/en/stable/programs/gdal_raster_tile.html)
 - [TileJSON 2.2.0 仕様](https://github.com/mapbox/tilejson-spec/tree/master/2.2.0)

@@ -23,6 +23,7 @@ args=(
   --max-zoom-cap "$MAX_ZOOM_CAP"
   --mesh-size "$MESH_SIZE"
   --srs "$SRC_SRS"
+  --raster-grid "$RASTER_GRID"
   -o "$INSPECT_DIR"
 )
 [[ -n "$SRC_PATTERN" ]] && args+=(--pattern "$SRC_PATTERN")

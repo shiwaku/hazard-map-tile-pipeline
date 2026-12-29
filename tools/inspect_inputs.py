@@ -113,14 +113,14 @@ def _rings(geom):
         yield geom
 
 
-def detect_mesh(layer, max_features=300):
+def detect_mesh(layer, max_features=300, *, projected=False):
     """ポリゴン頂点の座標間隔からメッシュサイズを実測する.
 
     浸水想定区域のポリゴンはメッシュ境界に沿って作られるため、頂点の x 座標 /
     y 座標はメッシュ間隔の格子上に載る. 隣り合う相異なる座標値の差の最頻値が
     メッシュ 1 辺になる.
 
-    戻り値は (経度差(度), 緯度差(度), サンプル数) または None.
+    元の CRS の (X間隔, Y間隔, サンプル数) を返す。判定できない場合は None。
     """
     xs, ys = set(), set()
     n = 0
@@ -138,7 +138,9 @@ def detect_mesh(layer, max_features=300):
         if n >= max_features:
             break
     layer.ResetReading()
-    if len(xs) < 8 or len(ys) < 8:
+    # 投影格子は後で全頂点を検査する。先頭が横一列のメッシュでも候補を拾う。
+    minimum = 2 if projected else 8
+    if len(xs) < minimum or len(ys) < minimum:
         return None
 
     def mode_diff(values):
@@ -166,28 +168,22 @@ def is_geographic(srs):
 def transform_extent(extent, srs):
     """レイヤ範囲 (minx, maxx, miny, maxy) を EPSG:4326 の (minx, miny, maxx, maxy) にする."""
     minx, maxx, miny, maxy = extent
-    if srs is None or is_geographic(srs):
-        return minx, miny, maxx, maxy
     tgt = osr.SpatialReference()
     tgt.ImportFromEPSG(4326)
     tgt.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
     src = srs.Clone()
     src.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
     ct = osr.CoordinateTransformation(src, tgt)
-    xs, ys = [], []
-    for x, y in ((minx, miny), (minx, maxy), (maxx, miny), (maxx, maxy)):
-        lon, lat, _ = ct.TransformPoint(x, y)
-        xs.append(lon)
-        ys.append(lat)
-    return min(xs), min(ys), max(xs), max(ys)
+    bounds = ct.TransformBounds(minx, miny, maxx, maxy, 101)
+    if not all(math.isfinite(v) for v in bounds):
+        raise SystemExit("入力範囲を経緯度に変換できない。SRC_SRS を確認すること")
+    return bounds
 
 
 def match_mesh(dx, dy, geographic, tol=0.05):
     """実測した座標間隔を細分メッシュの規定値に突き合わせる.
 
-    地理座標系なら秒で、投影座標系ならメートルで照合する。どちらで一致しても
-    返すのは細分メッシュの規定値（秒）で、ラスタライズの格子はこれに合わせる。
-    元データが平面直角座標系でも、出力は標準の細分メッシュ格子に載る。
+    地理座標系なら秒で、投影座標系ならメートルで照合する。
     """
     if geographic:
         dx_sec, dy_sec = dx * 3600, dy * 3600
@@ -196,9 +192,8 @@ def match_mesh(dx, dy, geographic, tol=0.05):
                 return {"name": name, "side_m": side_m, "lat_sec": lat_sec, "lon_sec": lon_sec}
         return None
 
-    side = (dx + dy) / 2.0  # 投影座標系ではメートル。正方メッシュを想定
     for name, side_m, lat_sec, lon_sec in SUBDIVIDED_MESH:
-        if abs(side - side_m) <= side_m * tol:
+        if max(abs(dx - side_m), abs(dy - side_m)) <= 1e-6:
             return {"name": name, "side_m": side_m, "lat_sec": lat_sec, "lon_sec": lon_sec}
     return None
 
@@ -265,7 +260,24 @@ def classify_value_kind(field_type, values, explicit=None):
     )
 
 
-def inspect_file(path, value_field=None, value_kind=None, sample_limit=200000):
+def check_grid(geom, origin, step, path, fid):
+    """自動判定したピッチで軸に平行な格子を復元できることを全頂点で検査する。"""
+    x0, y0 = origin
+    for ring in _rings(geom):
+        prev = None
+        for x, y, *_ in ring.GetPoints():
+            if (abs(math.remainder(x - x0, step)) > 1e-6
+                    or abs(math.remainder(y - y0, step)) > 1e-6
+                    or (prev and min(abs(x - prev[0]), abs(y - prev[1])) > 1e-6)):
+                raise SystemExit(
+                    f"投影格子に合わない頂点。{path} FID={fid} ({x}, {y})。"
+                    "格子の原点と間隔を確認し、必要に応じて MESH_SIZE を明示すること"
+                )
+            prev = (x, y)
+
+
+def inspect_file(path, value_field=None, value_kind=None, sample_limit=200000,
+                 *, src_srs="auto", auto_grid=True):
     ds = ogr.Open(path)
     if ds is None:
         raise SystemExit(f"開けない: {path}")
@@ -277,21 +289,43 @@ def inspect_file(path, value_field=None, value_kind=None, sample_limit=200000):
         fd = defn.GetFieldDefn(i)
         fields.append({"name": fd.GetName(), "type": fd.GetTypeName()})
 
-    srs = layer.GetSpatialRef()
-    if srs is None:
-        crs = {"authority": None, "code": None, "name": None}
+    if src_srs == "auto":
+        srs = layer.GetSpatialRef()
+        if srs is None:
+            raise SystemExit(f"CRS を判定できない。SRC_SRS を明示すること。{path}")
+        srs = srs.Clone()
+        if not srs.GetAuthorityCode(None):
+            srs.AutoIdentifyEPSG()
     else:
-        srs.AutoIdentifyEPSG()
-        crs = {
-            "authority": srs.GetAuthorityName(None),
-            "code": srs.GetAuthorityCode(None),
-            "name": srs.GetName(),
-            "is_geographic": bool(srs.IsGeographic()),
-        }
+        # Step 2 と同じ CRS でメッシュの単位と経緯度範囲を判定する。
+        srs = osr.SpatialReference()
+        if srs.SetFromUserInput(src_srs) != 0:
+            raise SystemExit(f"SRC_SRS が不正。{src_srs}")
+    geographic = is_geographic(srs)
+    degrees = geographic and math.isclose(srs.GetAngularUnits(), math.pi / 180)
+    metres = srs.IsProjected() and math.isclose(srs.GetLinearUnits(), 1.0)
+    if not (degrees or metres):
+        raise SystemExit(f"度単位の地理座標系かメートル単位の投影座標系が必要。{path}")
+    crs = {
+        "authority": srs.GetAuthorityName(None),
+        "code": srs.GetAuthorityCode(None),
+        "name": srs.GetName(),
+        "is_geographic": geographic,
+    }
+    raw_extent = layer.GetExtent()
+    mesh_raw = detect_mesh(layer, projected=not geographic)
+    matched = match_mesh(*mesh_raw[:2], geographic) if mesh_raw else None
+    verify = auto_grid and not geographic
+    if verify and not matched:
+        raise SystemExit(f"投影格子の間隔を特定できない。MESH_SIZE を明示すること。{path}")
 
     values_by_field = {f["name"]: [] for f in fields}
     count = 0
     for feat in layer:
+        if verify:
+            geom = feat.GetGeometryRef()
+            if geom is not None:
+                check_grid(geom, (raw_extent[0], raw_extent[2]), matched["side_m"], path, feat.GetFID())
         for f in fields:
             if len(values_by_field[f["name"]]) < sample_limit:
                 values_by_field[f["name"]].append(feat.GetField(f["name"]))
@@ -305,15 +339,11 @@ def inspect_file(path, value_field=None, value_kind=None, sample_limit=200000):
     vals = [v for v in values_by_field[picked] if v is not None]
     hist = Counter(vals) if kind == "rank" else None
 
-    geographic = is_geographic(srs)
-    raw_extent = layer.GetExtent()  # (minx, maxx, miny, maxy) — レイヤ座標系
     minx4326, miny4326, maxx4326, maxy4326 = transform_extent(raw_extent, srs)
 
-    mesh_raw = detect_mesh(layer)
     mesh = None
     if mesh_raw:
         dx, dy, sampled = mesh_raw
-        matched = match_mesh(dx, dy, geographic)
         mesh = {
             "units": "degree" if geographic else "metre",
             "x_step": dx,
@@ -324,9 +354,9 @@ def inspect_file(path, value_field=None, value_kind=None, sample_limit=200000):
         if geographic:
             mesh["lon_step_sec"] = round(dx * 3600, 6)
             mesh["lat_step_sec"] = round(dy * 3600, 6)
-        # ラスタライズ格子は常に細分メッシュの規定値（秒）に載せる。
+        # 経緯度格子を選ぶときだけ細分メッシュの規定値（秒）を使う。
         # 規定値に一致しない場合のみ実測値をそのまま使う（地理座標系のときだけ可能）。
-        if matched:
+        if matched and (geographic or not auto_grid):
             mesh["lon_step_deg"] = matched["lon_sec"] / 3600.0
             mesh["lat_step_deg"] = matched["lat_sec"] / 3600.0
         elif geographic:
@@ -391,16 +421,18 @@ def build_report(result):
     a(f"| メッシュ | {d['mesh_label']} | {d['mesh_reason']} |")
     a(f"| 最大ZL | {d['max_zoom']} | {d['max_zoom_reason']} |")
     a(f"| 最小ZL | {d['min_zoom']} | 設定値 |")
-    a(f"| CRS | {d['srs']} | {d['srs_reason']} |")
+    a(f"| 入力 CRS | {d['srs']} | {d['srs_reason']} |")
+    grid = "元の投影座標でラスタライズ" if d["grid_bounds"] else "経緯度格子でラスタライズ"
+    a(f"| 変換用 CRS | {d['grid_srs']} | {grid} |")
     a("")
 
     if d["value_kind"] == "depth":
-        a("> 元データが浸水深の実数値なので、**パレットPNG・数値PNG のどちらでも出力できる**。")
-        a("> `TILE_TYPE` で選ぶ。既定は `numeric`（実数値をそのまま保持するため）。")
+        a("> 元データが実数値なので、**パレットPNG・数値PNG のどちらでも出力できる**。")
+        a("> `TILE_TYPE` で選ぶ。既定は `numeric`（指定の係数とオフセットで量子化）。")
         a("")
     else:
         a("> 元データが離散ランクなので、出力は**パレットPNGに限られる**。")
-        a("> ランク値から実数の浸水深は復元できないため、数値PNGにする意味がない。")
+        a("> ランク値から元の実数値は復元できないため、数値PNGにする意味がない。")
         a("")
 
     a("## 解像度")
@@ -464,6 +496,7 @@ def main(argv=None):
     ap.add_argument("--max-zoom-cap", type=int, default=18)
     ap.add_argument("--mesh-size", default="auto", help="'auto' または 1辺のメートル数")
     ap.add_argument("--srs", default="auto")
+    ap.add_argument("--raster-grid", choices=["auto", "geographic"], default="auto")
     ap.add_argument("-o", "--outdir", required=True)
     a = ap.parse_args(argv)
 
@@ -471,7 +504,11 @@ def main(argv=None):
     if not paths:
         raise SystemExit(f"入力が見つからない: {a.src_dir} (pattern={a.pattern})")
 
-    files = [inspect_file(p, a.value_field, a.value_kind) for p in paths]
+    files = [inspect_file(p, a.value_field, a.value_kind, src_srs=a.srs,
+                          auto_grid=a.raster_grid == "auto" and a.mesh_size == "auto")
+             for p in paths]
+    if len({(f["crs"]["authority"], f["crs"]["code"]) for f in files}) != 1:
+        raise SystemExit("入力の CRS が混在している。座標系ごとにデータセットを分けること")
 
     kinds = {f["value_kind"] for f in files}
     if len(kinds) > 1:
@@ -493,7 +530,7 @@ def main(argv=None):
         if value_kind == "rank" and tile_type == "numeric":
             raise SystemExit(
                 "元データが離散ランクなので数値PNGにはできない "
-                "(ランクから実数の浸水深は復元できない). TILE_TYPE=palette にすること"
+                "(ランクから元の実数値は復元できない). TILE_TYPE=palette にすること"
             )
     elif value_kind == "rank":
         tile_type, tile_reason = "palette", "元データが離散ランクのため（数値PNGは選べない）"
@@ -520,12 +557,24 @@ def main(argv=None):
     # メッシュ
     mesh_side_m, mesh_label, mesh_reason = None, "不明", "判定できず"
     lon_step = lat_step = None
+    projected = not crs0["is_geographic"] and a.raster_grid == "auto"
+    grid_srs = srs if projected else "EPSG:4326"
+    grid_bounds = None
     if a.mesh_size != "auto":
         mesh_side_m = float(a.mesh_size)
+        if not math.isfinite(mesh_side_m) or mesh_side_m <= 0:
+            raise SystemExit("MESH_SIZE には正の有限値を指定すること")
         mesh_label = f"{mesh_side_m:g}mメッシュ"
         mesh_reason = "設定で明示指定"
         lat_step = mesh_side_m / 5.0 * 0.15 / 3600.0
         lon_step = mesh_side_m / 5.0 * 0.225 / 3600.0
+    elif projected:
+        sizes = {f["mesh"]["matched"]["side_m"] for f in files}
+        if len(sizes) != 1:
+            raise SystemExit("投影格子の間隔がファイル間で異なる。入力を分けること")
+        mesh_side_m = sizes.pop()
+        mesh_label = f"{mesh_side_m:g}mメッシュ"
+        mesh_reason = "元の投影座標で頂点間隔を実測し、全頂点とファイル間の格子の整合を確認"
     else:
         meshes = [f["mesh"] for f in files if f["mesh"]]
         matched = [m for m in meshes if m["matched"]]
@@ -556,6 +605,24 @@ def main(argv=None):
                 "投影座標系の入力では格子を決められないため MESH_SIZE を明示すること"
             )
 
+    if projected:
+        # -tap は 0 を原点とするため、入力の左下を基準に範囲を固定する。
+        lon_step = lat_step = None
+        extents = [f["extent_native"] for f in files]
+        x0 = min(e["minx"] for e in extents)
+        y0 = min(e["miny"] for e in extents)
+        if a.mesh_size == "auto":
+            for e in extents:
+                if (abs(math.remainder(e["minx"] - x0, mesh_side_m)) > 1e-6
+                        or abs(math.remainder(e["miny"] - y0, mesh_side_m)) > 1e-6):
+                    raise SystemExit("投影格子の原点がファイル間でずれている。入力を分けること")
+
+        def upper(axis, lower):
+            distance = max(e[axis] for e in extents) - lower
+            return lower + math.ceil((distance - 1e-6) / mesh_side_m) * mesh_side_m
+
+        grid_bounds = [x0, y0, upper("maxx", x0), upper("maxy", y0)]
+
     # 最大ZL
     if a.max_zoom != "auto":
         max_zoom = int(a.max_zoom)
@@ -571,6 +638,9 @@ def main(argv=None):
     else:
         raise SystemExit("メッシュサイズを判定できないため最大ZLを決められない。MAX_ZOOM を明示すること")
 
+    if not 0 <= a.min_zoom <= max_zoom <= 30:
+        raise SystemExit("0 ≤ MIN_ZOOM ≤ MAX_ZOOM ≤ 30 の範囲で指定すること")
+
     result = {
         "dataset_id": a.dataset_id,
         "src_dir": a.src_dir,
@@ -584,6 +654,8 @@ def main(argv=None):
             "tile_type_reason": tile_reason,
             "srs": srs,
             "srs_reason": srs_reason,
+            "grid_srs": grid_srs,
+            "grid_bounds": grid_bounds,
             "mesh_label": mesh_label,
             "mesh_reason": mesh_reason,
             "mesh_side_m": mesh_side_m,

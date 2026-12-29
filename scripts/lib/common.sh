@@ -28,17 +28,18 @@ load_config() {
   SRC_DIR=""                    # 入力ディレクトリ。必須
   SRC_PATTERN=""                # ファイル名の部分一致で絞り込む（省略可）
   SRC_SRS="auto"                # 入力の CRS。auto なら埋め込みから判定
+  RASTER_GRID="auto"            # auto はメートル投影格子を保持。geographic は従来の経緯度格子
   VALUE_FIELD="auto"            # ランク／浸水深が入っている属性名
   VALUE_KIND="auto"             # rank | depth | auto
   TILE_TYPE="auto"              # palette | numeric | auto
   RANK_DEF=""                   # colors/*.json（palette のとき必須）
   MESH_SIZE="auto"              # メッシュ1辺のメートル数。auto なら頂点間隔から実測
-  UPSCALE=2                     # ラスタライズ後の高解像度化倍率（メッシュ境界を保つ）
+  UPSCALE=2                     # ラスタライズ後の拡大倍率（最近傍法）
   MIN_ZOOM=9
   MAX_ZOOM="auto"
   MAX_ZOOM_MARGIN=3             # ネイティブZLへの加算段数
   MAX_ZOOM_CAP=18
-  TILE_RESAMPLING="near"        # 下位ZLの縮小方法。near 以外は原則使わない（README参照）
+  TILE_RESAMPLING="near"        # 最大ZLと下位ZLの両方で最近傍法を使う
   TILE_FORMAT="png"
   NUM_FACTOR=0.01               # 数値PNGの係数 f
   NUM_OFFSET=0                  # 数値PNGのオフセット o
@@ -77,12 +78,15 @@ load_config() {
 decision() {
   local key="$1"
   [[ -f "$INPUTS_JSON" ]] || die "$INPUTS_JSON が無い。先に 01_inspect.sh を実行すること"
-  python3 -c "
-import json,sys
-d=json.load(open('$INPUTS_JSON',encoding='utf-8'))['decisions']
-v=d.get('$key')
-print('' if v is None else v)
-"
+  python3 - "$INPUTS_JSON" "$key" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as src:
+    v = json.load(src)["decisions"].get(sys.argv[2])
+if isinstance(v, list):
+    print(*v)
+else:
+    print("" if v is None else v)
+PY
 }
 
 # ---- 依存チェック -----------------------------------------------------------

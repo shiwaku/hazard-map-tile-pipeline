@@ -108,7 +108,7 @@ export function describe(def: DatasetDef): string {
   const lines: string[] = []
   if (def.tilejson.description) lines.push(def.tilejson.description)
   if (dp.tile_type) {
-    const kind = dp.value_kind === 'rank' ? '離散ランク' : '浸水深の実数値'
+    const kind = dp.value_kind === 'rank' ? '離散ランク' : '実数値'
     const type = dp.tile_type === 'palette' ? 'パレットPNG' : '数値PNG'
     lines.push(`元データ: ${kind}（属性 ${dp.value_field}） → ${type}`)
     if (dp.tile_type === 'numeric') {
@@ -117,6 +117,7 @@ export function describe(def: DatasetDef): string {
       lines.push('凡例に定義された色だけが使われる。クリックで該当ランクを引ける。')
     }
   }
+  lines.push('クリックした地点は最大ズームで読み取ります。縮小表示の色と異なる場合があります。')
   if (dp.mesh) lines.push(`メッシュ: ${dp.mesh}`)
   lines.push(`ZL ${def.tilejson.minzoom}–${def.tilejson.maxzoom}`)
   return lines.join('\n')
@@ -186,7 +187,7 @@ export interface PixelHit {
   a: number
   /**
    * タイル自体が存在しなかった（404）。
-   * このパイプラインは gdal2tiles -x で完全透明なタイルを出力しないため、
+   * このパイプラインは gdal raster tile --skip-blank で完全透明なタイルを出力しないため、
    * 「タイルが無い」＝「その範囲に値が無い」を意味する。取得失敗ではない。
    */
   missing?: boolean
@@ -213,14 +214,13 @@ function loadImage(url: string): Promise<HTMLImageElement | null> {
   return p
 }
 
-/** 指定地点のタイル画素を読む。タイルが無ければ null。 */
+/** 縮小した画素の代表値を避け、表示倍率にかかわらず最大ズームで照会する。 */
 export async function readPixel(
   def: DatasetDef,
   lng: number,
   lat: number,
-  zoom: number,
 ): Promise<PixelHit | null> {
-  const z = Math.min(def.tilejson.maxzoom, Math.max(def.tilejson.minzoom, Math.floor(zoom)))
+  const z = def.tilejson.maxzoom
   const p = lngLatToTile(lng, lat, z)
   const x = Math.floor(p.x)
   const y = Math.floor(p.y)
@@ -256,6 +256,16 @@ export function pixelValue(px: PixelHit): number {
 export function decodeNumeric(px: PixelHit, num: NumericSpec): number {
   const rp = px.r < 2 ** 7 ? px.r : px.r - 2 ** 8
   return num.factor * (2 ** 16 * rp + 2 ** 8 * px.g + px.b) + num.offset
+}
+
+/** 係数やオフセットが 0.0001 や 1e-7 でも、小さな有効値を 0.00 と表示しない。 */
+export function formatNumeric(value: number, spec: NumericSpec): string {
+  const decimals = (n: number) => {
+    const [base, exponent = '0'] = String(n).split('e')
+    return (base.split('.')[1]?.length ?? 0) - Number(exponent)
+  }
+  const places = Math.max(2, decimals(spec.factor), decimals(spec.offset))
+  return places <= 100 ? value.toFixed(places) : String(value)
 }
 
 /** パレットPNGタイルの色 → 凡例項目。仕様どおり RGB の完全一致で引く。 */
@@ -299,7 +309,7 @@ export function popupHtml(def: DatasetDef, px: PixelHit | null): string {
   let title = ''
   if (dp.tile_type === 'numeric' && dp.numeric) {
     const v = decodeNumeric(px, dp.numeric)
-    title = `${v.toFixed(2)} ${dp.numeric.unit}`
+    title = `${formatNumeric(v, dp.numeric)} ${dp.numeric.unit}`
     rows.push(`<dt>値</dt><dd><b>${esc(title)}</b></dd>`)
     rows.push(`<dt>復号</dt><dd>f=${dp.numeric.factor} / o=${dp.numeric.offset}</dd>`)
   } else {
