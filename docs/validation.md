@@ -39,12 +39,24 @@ GDAL 3.13.4、`RASTER_GRID=auto`、`MESH_SIZE=auto` で確認した。
 どちらも値の属性名は `max_dur`。継続時間の単位は配布属性に明記がないため、市の公式図と照合して分と判断した。
 [名古屋市の設定例](usage.md#名古屋市の浸水継続時間を数値pngにする)では数値PNGに分をそのまま格納する。パレットPNGでも分に合わせたしきい値を使用した。
 
-公開デモは宇治川と犀川の4構成。名古屋市の原本、独自の検証用凡例、生成タイルは収録していない。
+公開デモ用の設定には名古屋市の4レイヤーを含める。配信対象はビューワ、PMTiles、データセット一覧で、元のシェープファイル、XYZのPNGや中間生成物は含めない。
 [全件照合の詳細（#7）](https://github.com/shiwaku/hazard-map-tile-pipeline/issues/7)と[倍率別の処理時間（#9）](https://github.com/shiwaku/hazard-map-tile-pipeline/issues/9)に検証条件を記録した。
 
-## 同梱サンプルの結果
+### 可逆WebPのPMTilesと元PNGの比較
 
-[4構成](usage.md#設定例を選ぶ)で生成したPNG計8,477枚とTileJSONは修正前後で一致した。
+名古屋市の全ズームで、PMTilesから読み戻した81,654枚の座標と全画素のRGBAが元PNGと一致した。下表はPillow 11.1.0、libwebp 1.5.0、pmtiles 3.8.1での実測。PNGはファイルサイズの合計、PMTilesは索引とメタデータを含む。1 MBは100万バイト。
+
+| レイヤー | 元PNG（MB） | PMTiles（MB） |
+|---|---:|---:|
+| 浸水深・数値 | 170.05 | 81.62 |
+| 浸水深・区分 | 48.38 | 9.92 |
+| 浸水継続時間・数値 | 9.85 | 4.81 |
+| 浸水継続時間・区分 | 2.76 | 0.80 |
+| 合計 | 231.04 | 97.15 |
+
+## 宇治川・犀川の検証結果
+
+宇治川と犀川の[4構成](usage.md#設定例を選ぶ)で生成したPNG計8,477枚とTileJSONは修正前後で一致した。
 [配布元と利用条件](../data/README.md)も参照。
 
 | 設定名 | 入力属性 | メッシュ | 最大ズーム | PNG枚数 | 検査結果 |
@@ -66,17 +78,19 @@ GDAL 3.13.4、`RASTER_GRID=auto`、`MESH_SIZE=auto` で確認した。
 
 ## 回帰テスト
 
-[READMEの実行環境](../README.md#準備)に Pillow と Node.js 22.6 以上を追加する。
-リポジトリのルートで次のコマンドを実行する。回帰テストは外部データを取得しない。
+[READMEの実行環境](../README.md#準備)に Node.js 22.6 以上を追加する。
+リポジトリのルートで次のコマンドを実行する。依存パッケージのインストール後、回帰テストは外部データを取得しない。
 
 ```bash
-conda install --override-channels -c conda-forge pillow
+(cd viewer && npm ci)
 python3 tests/test_projected_grid.py -v
+python3 tests/test_pmtiles.py -v
 node --experimental-strip-types --test tests/viewer.test.mjs
 ```
 
 - [投影格子の6件](../tests/test_projected_grid.py)は、5 m・25 mの合成格子で Step 1〜5 を通し、最大ズームの全画素と低ズームの対応を確認する。原点のずれ、座標系の指定、経緯度格子への切替、異なる格子・座標系の混在も対象とする。
-- [ビューワの3件](../tests/viewer.test.mjs)は、表示精度、有効な0と透明画素の区別、実数値の説明、最大ズームでの値の取得を確認する。
+- [PMTilesの変換テスト](../tests/test_pmtiles.py)は、透明画素を含むRGBA、収録位置、未収録タイル、重複タイル、数値の係数と凡例を確認する。
+- [ビューワのテスト](../tests/viewer.test.mjs)は、表示精度、有効な0と透明画素の区別、URLでのレイヤー選択、XYZとPMTilesの最大ズームでの地点照会を確認する。
 
 ## 生成タイルの検査
 

@@ -1,0 +1,12 @@
+DATASET_ID="nagoya-depth-numeric"
+DATASET_NAME="名古屋市 浸水深（m）"
+SRC_DIR="data/nagoya-depth"
+VALUE_FIELD="max_dur"
+VALUE_KIND="depth"
+TILE_TYPE="numeric"
+NUM_UNIT="m"
+NUM_FACTOR=0.0001
+
+DESCRIPTION="名古屋市の洪水ハザードマップ。浸水深を0.0001 m刻みで記録。"
+ATTRIBUTION="名古屋市 洪水ハザードマップ（令和7年8月時点） https://data.bodik.jp/dataset/231002_0200030000_35 （CC BY 4.0）を加工"
+FETCH_URL="https://data.bodik.jp/dataset/ccd176b4-c72e-488f-8c2b-c9b8458cb3be/resource/8d06b825-3396-468e-9c17-c851ec3d9cc2/download/flood_hazard_map-inundation_assumption2.zip"

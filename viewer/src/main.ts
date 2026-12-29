@@ -27,14 +27,14 @@ let base: Basemap = 'pale'
 applyThemeAttr(theme)
 
 const isMobile = window.matchMedia('(max-width: 640px)').matches
-const DEBUG = new URLSearchParams(location.search).has('debug')
+const params = new URLSearchParams(location.search)
+const DEBUG = params.has('debug')
 // hash:true の Map は初期化直後に自分で location.hash を書く。そのため
 // 「URL で位置が指定されていたか」は Map を作る前に控えておく必要がある
 // （後から読むと常に hash 有りになり、データ範囲への自動フィットが働かない）。
 const HAD_HASH = location.hash.length > 1
 
-// 背景の「地図」は国土地理院 最適化ベクトルタイルで、PMTiles で配信されている。
-// ハザードタイル自体は XYZ ラスターだが、背景のためにこのプロトコル登録が必要。
+// 背景の地理院地図と公開用のハザードレイヤーでPMTilesを共有する。
 const protocol = new Protocol()
 maplibregl.addProtocol('pmtiles', protocol.tile)
 
@@ -224,7 +224,7 @@ function legendMarkup(def: DatasetDef): string {
         ? `値域 ${formatNumeric(n.value_min, n)} 〜 ${formatNumeric(n.value_max, n)} ${n.unit}`
         : `単位 ${n.unit}`
     return (
-      `<div class="lg-note">数値PNG（画素値に実数を符号化）<br>` +
+      `<div class="lg-note">数値タイル（RGBから値を復元）<br>` +
       `<code>v = ${n.factor} × (2¹⁶r' + 2⁸g + b) + ${n.offset}</code><br>${range}</div>`
     )
   }
@@ -407,7 +407,7 @@ function setBase(next: Basemap): void {
 
 // ---- クリックで画素値を読む ----
 // 表示中のデータセットを最前面から順に見て、最初に「不透明な画素」が当たったものを採る。
-// どれも透明なら最前面のものの結果（無効値）を出す。
+// どれも透明なら最前面の無効値を出す。通信失敗時は下層の値で代用しない。
 let popup: maplibregl.Popup | null = null
 let queryId = 0
 
@@ -432,7 +432,7 @@ map.on('click', async (e) => {
     const px = await readPixel(def, e.lngLat.lng, e.lngLat.lat)
     if (id !== queryId) return
     if (!chosen) chosen = { def, px }
-    if (px && px.a !== 0) {
+    if (px === null || px.a !== 0) {
       chosen = { def, px }
       break
     }
@@ -469,7 +469,10 @@ initHud()
 async function init(): Promise<void> {
   const statusEl = document.getElementById('status') as HTMLElement
   try {
-    DATASETS = await loadDatasets(DATA_BASE)
+    DATASETS = await loadDatasets(DATA_BASE, params.get('layer'))
+    for (const def of DATASETS) {
+      if (def.archive) protocol.add(def.archive)
+    }
   } catch (err) {
     statusEl.hidden = false
     statusEl.innerHTML =

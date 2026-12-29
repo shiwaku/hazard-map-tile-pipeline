@@ -133,6 +133,8 @@ res(z) = 156543.033928 × cos(φ) / 2^z   [m/px]
 | `colors/water-depth-6rank.json` | 浸水深 6 ランク | 国土数値情報 浸水ランクコード ＋ 洪水浸水想定区域図作成マニュアル（第4版）図-7.2-1 |
 | `colors/water-depth-8rank.json` | 浸水深 8 ランク（詳細版） | 同マニュアル 図-7.2-2 / 表-7.2 |
 | `colors/flood-duration-7rank.json` | 浸水継続時間 7 ランク | 国土数値情報 浸水継続時間ランクコード ＋ 同マニュアル 表-7.4 |
+| `colors/nagoya-depth.json` | 名古屋市の浸水深 7 区分（m） | 市の洪水ハザードマップの区分、独自配色 |
+| `colors/nagoya-duration.json` | 名古屋市の浸水継続時間 6 区分（分と推定） | 同上 |
 
 ## ビューワの実装
 
@@ -142,14 +144,15 @@ MapLibre GL JS でレイヤーを表示し、クリック時には該当する�
 
 - `datasets.json` からタイルセットを列挙し、レイヤーごとに表示状態、不透明度、凡例、表示範囲を管理する。
 - パレットPNGはRGBから凡例を参照する。数値PNGは係数・オフセットに合わせて小数桁を表示する。
-- 背景は国土地理院の最適化ベクトルタイルと全国最新写真を切り替えられる。ライト・ダークテーマと診断表示（`?debug`）を備える。
+- 背景は国土地理院の最適化ベクトルタイル（PMTiles）と全国最新写真を切り替えられる。ハザードレイヤーは配信用にPMTiles（可逆WebP）、開発用にXYZ（PNG）を使う。
+- ライト・ダークテーマと診断表示（`?debug`）を備える。
 
 ### 実装上の注意
 
 - タイルのURLは `resolveTemplate()` で組み立てる。`new URL()` で中括弧をエンコードすると `{z}` などの置換が失敗する。
 - Service Worker はオフラインキャッシュを持たない。初回の `controllerchange` での再読込を避けるため、登録前の `navigator.serviceWorker.controller` を確認する。
 - `fitBounds` は `duration: 0` で実行し、アニメーション中にURLのハッシュ変更で表示位置が戻るのを防ぐ。
-- 完全に透明なタイルは `--skip-blank` で省略する。ビューワは404を値なしとして扱う。
+- 完全に透明なタイルは `--skip-blank` で省略する。PMTiles内に該当座標がない場合や、XYZで404が返る場合は値なしとして扱う。PMTilesの通信・復号エラーは取得失敗と表示する。
 
 ## 開発と公開
 
@@ -162,6 +165,12 @@ MapLibre GL JS でレイヤーを表示し、クリック時には該当する�
 ```
 
 [build_site.sh](../scripts/build_site.sh) は `_site/` を作り直し、ビューワと `tiles.json` のある全タイルセットを収録する。
+[pack_pmtiles.py](../tools/pack_pmtiles.py) が `output/<DATASET_ID>/tiles/{z}/{x}/{y}.png` を可逆WebPに変換し、レイヤー別に `_site/<DATASET_ID>.pmtiles` へ格納する。PNGとPMTilesはどちらもGitの管理対象外。
+
+- 数値はRGBの各バイト、区分は凡例の色に意味がある。[PillowのWebP保存設定](https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html#webp)で `lossless=True` と `exact=True` を指定し、透明画素のRGBも保持する。全件を読み戻し、元のXYZ座標とRGBAに差があればビルドを停止する。
+- [PMTiles](https://docs.protomaps.com/pmtiles/)のメタデータには、数値の係数・オフセット・単位または区分の凡例と出典を含める。`datasets.json` にも同じ情報を持たせ、レイヤー一覧の表示時に全ファイルの読み込みが発生しないようにする。
+- 配信にはHTTP Rangeが必要。MapLibreの描画と地点照会で同じPMTilesインスタンスを使い、照会時は `getZxy` で最大ズームの画像を取得する。色空間変換を無効にして画素を読み、XYZと共通の式で復号する。
+
 `inspect/` と `work/` は含まない。公開前に収録するデータセットと出典を確認する。
 Vite の `base: './'` とタイルの相対URLによりサブパスでも表示できる。
 
@@ -182,7 +191,8 @@ Vite の `base: './'` とタイルの相対URLによりサブパスでも表示�
 │   ├── ksj-flood-ujigawa.conf.example      … ランク → パレットPNG
 │   ├── ksj-duration-ujigawa.conf.example   … 同じ河川の浸水継続時間
 │   ├── ishikawa-saigawa-numeric.conf.example… 実数値 → 数値PNG
-│   └── ishikawa-saigawa-palette.conf.example… 同じ入力を → パレットPNG
+│   ├── ishikawa-saigawa-palette.conf.example… 同じ入力を → パレットPNG
+│   └── nagoya-*.conf.example             … 浸水深・浸水継続時間を各2形式で出力
 ├── data/                     … 入力データ（gitignore／公開データのみ）
 ├── output/                   … 中間・出力（gitignore）
 ├── scripts/
@@ -200,6 +210,7 @@ Vite の `base: './'` とタイルの相対URLによりサブパスでも表示�
 │   ├── encode_numeric.py  … 実数値ラスター → 数値PNG の RGBA
 │   ├── make_metadata.py   … tiles.json / legend.json
 │   ├── validate_tiles.py  … 生成タイルの仕様適合検証
+│   ├── pack_pmtiles.py    … 可逆WebPのPMTiles作成と全画素照合
 │   ├── make_dataset_index.py … output/ を走査して datasets.json を作る
 │   └── fetch_data.py      … ZIP の取得と CP932 ファイル名の展開
 └── viewer/                … MapLibre ビューワ（Vite + TypeScript）

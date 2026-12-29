@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { describe, formatNumeric, popupHtml, readPixel } from '../viewer/src/layers.ts'
+import { describe, formatNumeric, loadDatasets, popupHtml, readPixel } from '../viewer/src/layers.ts'
 
 const data = {
   id: 'test',
@@ -52,4 +52,65 @@ test('地点照会は最大ズームのタイルを取得する', async () => {
   } finally {
     globalThis.Image = previous
   }
+})
+
+test('URLで指定したレイヤーだけを開き、未指定・未知のIDは先頭を開く', async (t) => {
+  const base = 'https://example.test/map'
+  const datasets = ['first', 'nagoya-depth-palette'].map((id) => ({
+    id, tilejson: `${id}/tiles/tiles.json`,
+  }))
+  const location = globalThis.location
+  globalThis.location = { href: base + '/' }
+  t.after(() => {
+    if (location === undefined) delete globalThis.location
+    else globalThis.location = location
+  })
+  t.mock.method(globalThis, 'fetch', async (url) =>
+    Response.json(url.endsWith('/datasets.json') ? { datasets } : { tiles: ['./{z}/{x}/{y}.png'] }),
+  )
+  for (const id of [undefined, 'unknown', 'nagoya-depth-palette']) {
+    const defs = await loadDatasets(base, id)
+    const active = defs.filter((d) => d.on).map((d) => d.id)
+    assert.deepEqual(active, [id === 'nagoya-depth-palette' ? id : 'first'])
+  }
+})
+
+test('PMTilesでは最大ズームのWebPを読み、未収録と通信失敗を区別する', async (t) => {
+  const calls = []
+  const archive = {
+    async getZxy(...args) {
+      calls.push(args)
+      return undefined
+    },
+  }
+  const def = { ...data, archive }
+  const missing = await readPixel(def, 136.88, 35.12)
+  assert.equal(missing.missing, true)
+  assert.deepEqual(calls, [[18, missing.x, missing.y]])
+  t.mock.method(console, 'warn', () => {})
+  archive.getZxy = async () => { throw new Error('Range request failed') }
+  assert.equal(await readPixel(def, 136.88, 35.12), null)
+
+  archive.getZxy = async () => ({ data: new ArrayBuffer(4) })
+  const bitmap = { close: t.mock.fn() }
+  const previous = { document: globalThis.document, createImageBitmap: globalThis.createImageBitmap }
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key]
+      else globalThis[key] = value
+    }
+  })
+  globalThis.createImageBitmap = t.mock.fn(async () => bitmap)
+  const ctx = {
+    drawImage: t.mock.fn(),
+    getImageData: () => ({ data: [0, 40, 230, 255] }),
+  }
+  globalThis.document = { createElement: () => ({ getContext: () => ctx }) }
+  const result = await readPixel(def, 136.88, 35.12)
+  const [blob, options] = globalThis.createImageBitmap.mock.calls[0].arguments
+  assert.equal(blob.type, 'image/webp')
+  assert.equal(options.colorSpaceConversion, 'none')
+  assert.deepEqual(ctx.drawImage.mock.calls[0].arguments, [bitmap, missing.i, missing.j, 1, 1, 0, 0, 1, 1])
+  assert.equal(bitmap.close.mock.callCount(), 1)
+  assert.match(popupHtml(def, result), /1\.0470 m/)
 })

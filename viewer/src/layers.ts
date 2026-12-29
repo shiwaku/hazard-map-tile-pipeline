@@ -5,12 +5,13 @@
 // RGB に数値が符号化されている（数値PNG）。したがって:
 //
 //   * 配色はここでは決めない。パレットPNGは焼かれた色をそのまま表示する
-//   * 凡例はタイルセット付属の legend.json（産総研 JSON凡例フォーマット）から読む
+//   * 凡例はPMTilesのメタデータまたはXYZに付属の legend.json から読む
 //   * 値の取得はベクトルの属性参照ではなく、タイル画素の読み取りで行う
 //
-// データセット一覧は datasets.json（tools/make_dataset_index.py が生成）から取る。
+// データセット一覧は datasets.jsonから取る。
 
 import type { RasterLayerSpecification } from 'maplibre-gl'
+import { PMTiles } from 'pmtiles'
 
 /** 産総研 JSON凡例フォーマットの凡例項目。 */
 export interface LegendItem {
@@ -76,6 +77,8 @@ export interface DatasetDef {
   name: string
   /** タイルURLテンプレート（解決済み） */
   tileUrl: string
+  /** MapLibreの描画と地点照会で共有する。XYZの場合は未指定。 */
+  archive?: PMTiles
   tilejson: TileJson
   legend: Legend | null
   /** 初期表示 ON/OFF */
@@ -109,8 +112,9 @@ export function describe(def: DatasetDef): string {
   if (def.tilejson.description) lines.push(def.tilejson.description)
   if (dp.tile_type) {
     const kind = dp.value_kind === 'rank' ? '離散ランク' : '実数値'
-    const type = dp.tile_type === 'palette' ? 'パレットPNG' : '数値PNG'
-    lines.push(`元データ: ${kind}（属性 ${dp.value_field}） → ${type}`)
+    const type = dp.tile_type === 'palette' ? '区分' : '数値'
+    const format = def.archive ? 'PMTiles・可逆WebP' : 'XYZ・PNG'
+    lines.push(`元データ: ${kind}（属性 ${dp.value_field}） → ${type}（${format}）`)
     if (dp.tile_type === 'numeric') {
       lines.push('画素値から実数を復元できる。クリックで値を読み取れる。')
     } else {
@@ -186,7 +190,7 @@ export interface PixelHit {
   b: number
   a: number
   /**
-   * タイル自体が存在しなかった（404）。
+   * タイル自体が存在しなかった（PMTiles内に未収録、またはXYZの404）。
    * このパイプラインは gdal raster tile --skip-blank で完全透明なタイルを出力しないため、
    * 「タイルが無い」＝「その範囲に値が無い」を意味する。取得失敗ではない。
    */
@@ -226,25 +230,44 @@ export async function readPixel(
   const y = Math.floor(p.y)
   const i = Math.min(255, Math.floor((p.x - x) * 256))
   const j = Math.min(255, Math.floor((p.y - y) * 256))
-  const url = def.tileUrl
-    .replace('{z}', String(z))
-    .replace('{x}', String(x))
-    .replace('{y}', String(y))
-  const img = await loadImage(url)
-  if (!img) {
-    // 完全透明なタイルは出力されないので、404 は「値が無い」と解釈する。
-    return { z, x, y, i, j, r: 0, g: 0, b: 0, a: 0, missing: true }
+  const missing = { z, x, y, i, j, r: 0, g: 0, b: 0, a: 0, missing: true }
+  let img: HTMLImageElement | ImageBitmap
+  if (def.archive) {
+    try {
+      const tile = await def.archive.getZxy(z, x, y)
+      if (!tile) return missing
+      // RGBはデータ。表示用の色空間変換をせず、最大ズームのWebPを直接読む。
+      img = await createImageBitmap(new Blob([tile.data], { type: 'image/webp' }), {
+        colorSpaceConversion: 'none',
+        premultiplyAlpha: 'none',
+      })
+    } catch (err) {
+      // Range非対応や通信失敗を「浸水なし」と表示しない。
+      console.warn('PMTilesの取得・復号に失敗しました', err)
+      return null
+    }
+  } else {
+    const url = def.tileUrl
+      .replace('{z}', String(z))
+      .replace('{x}', String(x))
+      .replace('{y}', String(y))
+    const image = await loadImage(url)
+    if (!image) return missing
+    img = image
   }
 
-  const canvas = document.createElement('canvas')
-  canvas.width = 1
-  canvas.height = 1
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  if (!ctx) return null
-  ctx.clearRect(0, 0, 1, 1)
-  ctx.drawImage(img, i, j, 1, 1, 0, 0, 1, 1)
-  const d = ctx.getImageData(0, 0, 1, 1).data
-  return { z, x, y, i, j, r: d[0], g: d[1], b: d[2], a: d[3] }
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1
+    canvas.height = 1
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    if (!ctx) return null
+    ctx.drawImage(img, i, j, 1, 1, 0, 0, 1, 1)
+    const d = ctx.getImageData(0, 0, 1, 1).data
+    return { z, x, y, i, j, r: d[0], g: d[1], b: d[2], a: d[3] }
+  } finally {
+    if ('close' in img) img.close()
+  }
 }
 
 /** ピクセル値（産総研パレットPNGタイル仕様）。pv = 2^16 r + 2^8 g + b */
@@ -333,11 +356,9 @@ export function popupHtml(def: DatasetDef, px: PixelHit | null): string {
 
 // ---- データセット一覧の読み込み ----
 
-interface DatasetIndexEntry {
-  id: string
-  name?: string
-  tilejson: string
-}
+type DatasetIndexEntry =
+  | { id: string; name?: string; tilejson: string }
+  | { id: string; pmtiles: string; metadata: Omit<TileJson, 'tiles'> & { legend?: Legend } }
 
 interface DatasetIndex {
   datasets: DatasetIndexEntry[]
@@ -358,20 +379,36 @@ export function resolveTemplate(template: string, tilejsonUrl: string): string {
   return `${base.origin}${dir}${template.replace(/^\.\//, '')}`
 }
 
-/**
- * datasets.json を読み、各データセットの tiles.json / legend.json まで取得して
- * DatasetDef の配列にする。tiles.json の tiles[0] は `./{z}/{x}/{y}.png` のような
- * 相対URLなので、tiles.json の位置を基準に解決する。
- */
-export async function loadDatasets(dataBase: string): Promise<DatasetDef[]> {
-  const indexUrl = `${dataBase}/datasets.json`
+/** 公開用のPMTilesと開発用のXYZを共通のレイヤー定義にする。 */
+export async function loadDatasets(
+  dataBase: string,
+  initialLayer: string | null = null,
+): Promise<DatasetDef[]> {
+  const indexUrl = new URL(`${dataBase}/datasets.json`, location.href).href
   const res = await fetch(indexUrl, { cache: 'no-store' })
-  if (!res.ok) throw new Error(`${indexUrl} を読めない（${res.status}）。serve.sh で生成される`)
+  if (!res.ok) throw new Error(`${indexUrl} を読めない（${res.status}）`)
   const index = (await res.json()) as DatasetIndex
 
+  // 指定がない場合や、配信対象に含まれないIDなら先頭を表示する。
+  const selected = Math.max(0, index.datasets.findIndex((entry) => entry.id === initialLayer))
   const defs: DatasetDef[] = []
   for (const [i, entry] of index.datasets.entries()) {
-    const tjUrl = new URL(entry.tilejson, new URL(indexUrl, location.href)).toString()
+    if ('pmtiles' in entry) {
+      const url = new URL(entry.pmtiles, indexUrl).href
+      const tileUrl = `pmtiles://${url}/{z}/{x}/{y}`
+      const { legend, ...meta } = entry.metadata
+      defs.push({
+        id: entry.id,
+        name: meta.name ?? entry.id,
+        tileUrl,
+        archive: new PMTiles(url),
+        tilejson: { ...meta, tiles: [tileUrl] },
+        legend: legend ?? null,
+        on: i === selected,
+      })
+      continue
+    }
+    const tjUrl = new URL(entry.tilejson, indexUrl).href
     const tj = (await (await fetch(tjUrl, { cache: 'no-store' })).json()) as TileJson
     const tileUrl = resolveTemplate(tj.tiles[0], tjUrl)
 
@@ -395,8 +432,7 @@ export async function loadDatasets(dataBase: string): Promise<DatasetDef[]> {
       tileUrl,
       tilejson: tj,
       legend,
-      // 先頭のデータセットだけ初期表示 ON。全部載せると重ねすぎて見えない。
-      on: i === 0,
+      on: i === selected,
     })
   }
   return defs

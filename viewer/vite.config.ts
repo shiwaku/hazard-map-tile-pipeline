@@ -16,13 +16,13 @@ const MIME: Record<string, string> = {
 
 /** output/<id>/tiles/tiles.json を走査してデータセット一覧を組み立てる。 */
 function datasetIndex(): string {
-  const datasets: { id: string; name: string; tilejson: string }[] = []
+  const datasets: { id: string; tilejson: string }[] = []
   if (existsSync(OUTPUT_DIR)) {
     for (const id of readdirSync(OUTPUT_DIR).sort()) {
       if (id.startsWith('_') || id.startsWith('.')) continue
       const tj = join(OUTPUT_DIR, id, 'tiles', 'tiles.json')
       if (!existsSync(tj)) continue
-      datasets.push({ id, name: id, tilejson: `${id}/tiles/tiles.json` })
+      datasets.push({ id, tilejson: `${id}/tiles/tiles.json` })
     }
   }
   return JSON.stringify({ datasets }, null, 2)

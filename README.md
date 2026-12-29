@@ -1,6 +1,6 @@
 # hazard-map-tile-pipeline
 
-ハザードマップのポリゴンデータから、**パレットPNG**（色で区分を表示）または**数値PNG**（地点の値を取得）のXYZタイルを生成します。
+ハザードマップのポリゴンデータから、**パレットPNG**（色で区分を表示）または**数値PNG**（地点の値を取得）のXYZタイルを生成します。配信用には1レイヤーずつ**可逆WebPのPMTiles**にまとめ、すべての画素を元のPNGと照合します。
 
 [公開デモ](https://shiwaku.github.io/hazard-map-tile-pipeline/)　[設定例](docs/usage.md)　[地図で見る](docs/usage.md#地図で見る)
 
@@ -10,8 +10,9 @@ Bash 4 以上で、リポジトリのルートから実行します。Conda を�
 
 ```bash
 conda create -n hazard-tiles --override-channels -c conda-forge \
-  python=3.12 gdal=3.13.4 libgdal-core=3.13.4 numpy
+  python=3.12 gdal=3.13.4 libgdal-core=3.13.4 numpy pillow pip
 conda activate hazard-tiles
+python -m pip install pmtiles==3.8.1
 ```
 
 ## サンプルを変換する
@@ -44,5 +45,16 @@ conf=config/ksj-flood-ujigawa.conf.example
 ```
 
 `output/sample/tiles/` に `{z}/{x}/{y}.png` と `tiles.json` が生成されます。パレットPNGには `legend.json` も付きます。
+
+## PMTilesにまとめて地図で見る
+
+Node.js 22 と npm を用意し、次のコマンドで[ローカル地図](http://127.0.0.1:8080/)を起動します。
+
+```bash
+(cd viewer && npm ci && npm run build)
+./scripts/serve.sh
+```
+
+`_site/<DATASET_ID>.pmtiles` に各レイヤーが出力されます。[名古屋市の設定と操作方法](docs/usage.md#地図で見る)も参照してください。
 
 [データの出典と利用条件](data/README.md)　[開発資料](docs/)　[ライセンス](LICENSE)

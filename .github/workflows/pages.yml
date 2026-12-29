@@ -3,7 +3,7 @@
 #
 # output/ はテストデータなのでリポジトリには持たず、毎回ここで作り直す。
 # つまりこのワークフローはデモの公開と、パイプラインの end-to-end 確認を兼ねている。
-# 外部サイト（国土数値情報・石川県）からのダウンロードに依存するので、
+# 外部サイト（国土数値情報・石川県・名古屋市）からのダウンロードに依存するので、
 # 配信元の URL が変わればここで落ちる。落ちた場合はデプロイされないだけで、
 # 前回公開分はそのまま残る。
 
@@ -37,6 +37,10 @@ jobs:
         ksj-duration-ujigawa
         ishikawa-saigawa-numeric
         ishikawa-saigawa-palette
+        nagoya-depth-numeric
+        nagoya-depth-palette
+        nagoya-duration-numeric
+        nagoya-duration-palette
     steps:
       - uses: actions/checkout@v7
 
@@ -45,7 +49,8 @@ jobs:
         run: |
           prefix="$RUNNER_TEMP/hazard-gdal"
           "$CONDA/bin/conda" create -y --prefix "$prefix" --override-channels -c conda-forge \
-            python=3.12 "gdal=$GDAL_VERSION" "libgdal-core=$GDAL_VERSION" numpy pillow
+            python=3.12 "gdal=$GDAL_VERSION" "libgdal-core=$GDAL_VERSION" numpy pillow pip
+          "$prefix/bin/python" -m pip install pmtiles==3.8.1
           echo "$prefix/bin" >> "$GITHUB_PATH"
           echo "PROJ_DATA=$prefix/share/proj" >> "$GITHUB_ENV"
           echo "GDAL_DATA=$prefix/share/gdal" >> "$GITHUB_ENV"
@@ -63,11 +68,18 @@ jobs:
       - name: 投影格子と出力画素の位置を検査する
         run: python3 tests/test_projected_grid.py -v
 
+      - name: 可逆WebPの画素・座標・凡例・復号係数を検査する
+        run: python3 tests/test_pmtiles.py -v
+
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: viewer/package-lock.json
+
+      - name: ビューワの依存パッケージを用意する
+        working-directory: viewer
+        run: npm ci
 
       - name: 地点照会と表示精度を検査する
         run: node --experimental-strip-types --test tests/viewer.test.mjs
@@ -78,15 +90,18 @@ jobs:
         run: |
           for d in $DATASETS; do cp "config/$d.conf.example" "config/$d.conf"; done
 
-      # ZIP は data/_zip/ にキャッシュされるので、同じ ZIP を使う ksj の 2 構成でも
-      # ダウンロードは 1 回で済む。
+      # 同じ ZIP は data/_zip/ から再利用する。
       - name: サンプルデータを取得する
         run: |
           for d in $DATASETS; do ./scripts/00_fetch_data.sh "config/$d.conf"; done
 
       - name: パイプラインを通す
         run: |
-          for d in $DATASETS; do ./scripts/run_pipeline.sh "config/$d.conf"; done
+          for d in $DATASETS; do
+            ./scripts/run_pipeline.sh "config/$d.conf"
+            # 名古屋市の浸水深では1形式で約3.5 GB。次の変換前に中間生成物を解放する。
+            rm -rf -- "output/$d/work"
+          done
 
       # 仕様違反は目視では気づけない（下位ZLの中間色など）。落ちたら公開しない。
       - name: 仕様適合を検証する
@@ -96,12 +111,9 @@ jobs:
       # build は tsc --noEmit も走らせるので、型エラーもここで止まる
       - name: ビューワをビルドする
         working-directory: viewer
-        run: |
-          npm ci
-          npm run build
+        run: npm run build
 
-      # inspect/ と work/ を除いた公開物だけを _site/ に集める
-      - name: サイトを組み立てる
+      - name: 可逆WebPのPMTilesを作り、全画素を元PNGと照合してサイトを組み立てる
         run: ./scripts/build_site.sh _site
 
       - uses: actions/upload-pages-artifact@v5
