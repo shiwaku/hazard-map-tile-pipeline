@@ -1,0 +1,68 @@
+# 実データの生成・全画素照合はデータ更新時にローカルで実行する。
+name: Pipeline tests
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'colors/**'
+      - 'config/**'
+      - '!config/pages-tiles.json'
+      - 'data/reference/**'
+      - 'scripts/**'
+      - 'tools/**'
+      - '!tools/pages_tiles.py'
+      - 'tests/**/*.py'
+      - '!tests/test_pages_tiles.py'
+      - '.github/workflows/pipeline.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipeline-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    env:
+      GDAL_VERSION: '3.13.4'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # タイル生成時の位置とリサンプリングを検証した GDAL にそろえる。
+      - name: GDAL の CLI と Python バインディングを同じ環境に入れる
+        run: |
+          prefix="$RUNNER_TEMP/hazard-gdal"
+          "$CONDA/bin/conda" create -y --prefix "$prefix" --override-channels -c conda-forge \
+            python=3.12 "gdal=$GDAL_VERSION" "libgdal-core=$GDAL_VERSION" numpy pillow pip
+          "$prefix/bin/python" -m pip install pmtiles==3.8.1
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+          echo "PROJ_DATA=$prefix/share/proj" >> "$GITHUB_ENV"
+          echo "GDAL_DATA=$prefix/share/gdal" >> "$GITHUB_ENV"
+
+      - name: バージョンを確認する
+        run: |
+          gdal --version | grep -F "GDAL $GDAL_VERSION "
+          python3 - <<'PY'
+          import os, numpy, PIL
+          from osgeo import gdal
+          print(f'osgeo {gdal.__version__} / numpy {numpy.__version__} / Pillow {PIL.__version__}')
+          assert gdal.VersionInfo("RELEASE_NAME") == os.environ["GDAL_VERSION"]
+          PY
+
+      - name: 地域別降雨表と公表値の扱いを検査する
+        run: python3 tests/test_design_rainfall.py -v
+
+      - name: 指標・凡例・欠損・領域重複を検査する
+        run: python3 tests/test_indicators.py -v
+
+      - name: 投影格子と出力画素の位置を検査する
+        run: python3 tests/test_projected_grid.py -v
+
+      - name: 可逆WebPの画素・座標・凡例・復号係数を検査する
+        run: python3 tests/test_pmtiles.py -v

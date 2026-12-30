@@ -112,6 +112,7 @@ python3 tests/test_design_rainfall.py -v
 python3 tests/test_indicators.py -v
 python3 tests/test_projected_grid.py -v
 python3 tests/test_pmtiles.py -v
+python3 tests/test_pages_tiles.py -v
 node --experimental-strip-types --test tests/viewer.test.mjs
 ```
 
@@ -119,6 +120,7 @@ node --experimental-strip-types --test tests/viewer.test.mjs
 - [指標の検査](../tests/test_indicators.py)は、座標列の除外、複数候補、しきい値の前後、未定義コード、値の範囲と丸め、重複区域、消える区域、空タイルセットと全透明を確認する。
 - [格子と変換のテスト](../tests/test_projected_grid.py)は、5 m・25 mの合成格子で Step 1〜5 を通し、最大ズームの全画素と低ズームの対応を確認する。原点のずれ、座標系の指定、経緯度格子への切替、異なる格子・座標系の混在も対象とする。整数の時間、0と未到達とNULL、透明コードの重なり、元の格子とずれた細かい格子への変換も確認する。
 - [PMTilesの変換テスト](../tests/test_pmtiles.py)は、透明画素を含むRGBA、収録位置、未収録タイル、重複タイル、数値の係数と凡例を確認する。
+- [公開用ファイルのテスト](../tests/test_pages_tiles.py)は、対象の絞り込み、欠落・改変・一覧の不一致の検出を確認する。実データを使う検証は[データ更新時](deployment.md#データを更新する)に行う。
 - [ビューワのテスト](../tests/viewer.test.mjs)は、表示精度、有効な0と透明画素の区別、URLでのレイヤー選択、XYZとPMTilesの最大ズームでの地点照会を確認する。
 
 ## 生成タイルの検査
