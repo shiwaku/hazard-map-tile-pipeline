@@ -2,8 +2,8 @@
 
 このスクリプトが判定するもの:
 
-  * 値属性 (VALUE_FIELD)   … ランクまたは浸水深が入っている属性
-  * 値の種別 (VALUE_KIND)  … rank (離散ランク) か depth (実数値) か
+  * 値属性 (VALUE_FIELD)   … コードまたは量を格納した属性
+  * 値の種別 (VALUE_KIND)  … 区分コード (rank / category) または量 (depth / quantity)
   * 出力タイル種別          … rank -> palette 固定 / depth -> palette も numeric も可
   * メッシュサイズ          … ポリゴン頂点の座標間隔から実測する
   * 最大ズームレベル        … メッシュサイズとデータ中心緯度から算出
@@ -18,17 +18,25 @@ import argparse
 import json
 import math
 import os
+import re
+import sqlite3
 import sys
 from collections import Counter
+from itertools import pairwise
+from statistics import median
 
+import rankdef
+from design_rainfall import SOURCE as RAINFALL_SOURCE
+from design_rainfall import check_forcing
 from osgeo import gdal, ogr, osr
+from value_checks import ValueAudit, indicator_metadata
 
 gdal.UseExceptions()
 ogr.UseExceptions()
 
 VECTOR_EXT = (".shp", ".geojson", ".json", ".gpkg", ".fgb", ".gml")
 
-# 値属性の候補名. 上にあるものほど優先する.
+# 既知の属性名。複数の指標がある場合、リストの順番では決めない。
 # 国土数値情報は属性名がコード化されているため、実データで確認した対応を持つ.
 FIELD_HINTS = [
     # 国土数値情報 洪水浸水想定区域 (河川単位 A31a / 1次メッシュ単位 A31b)
@@ -63,7 +71,7 @@ FIELD_HINTS = [
 FIELD_DENY = {
     "id", "fid", "objectid", "shape_area", "shape_leng", "shape_length",
     "mesh", "meshcode", "mesh_code", "メッシュ", "メッシュコード",
-    "標高", "地盤高", "流速",
+    "標高", "地盤高", "流速", "i_no", "j_no", "x座標", "y座標",
 }
 
 # 細分メッシュ (共通編 表9 / 表10). 1辺の長さ, 緯度差(秒), 経度差(秒)
@@ -85,7 +93,7 @@ def tile_resolution(zoom, lat_deg):
 
 def native_zoom(mesh_m, lat_deg):
     """タイル解像度がメッシュサイズに最も近いズームレベル."""
-    return int(round(math.log2(tile_resolution(0, lat_deg) / mesh_m)))
+    return round(math.log2(tile_resolution(0, lat_deg) / mesh_m))
 
 
 def list_inputs(src_dir, pattern=None):
@@ -198,7 +206,7 @@ def match_mesh(dx, dy, geographic, tol=0.05):
     return None
 
 
-def pick_value_field(field_defs, values_by_field, explicit=None):
+def pick_value_field(field_defs, explicit=None):
     """値属性を選ぶ. 戻り値は (属性名, 選定理由)."""
     names = [f["name"] for f in field_defs]
     if explicit and explicit != "auto":
@@ -206,20 +214,28 @@ def pick_value_field(field_defs, values_by_field, explicit=None):
             raise SystemExit(f"VALUE_FIELD='{explicit}' が入力に存在しない. 候補: {names}")
         return explicit, "設定で明示指定"
 
-    for hint, label in FIELD_HINTS:
-        if hint in names:
-            return hint, f"既知の属性名 '{hint}' ({label}) に一致"
-
-    # ヒントに当たらない場合は、数値型で値が変化する属性のうち最初のものを採る.
+    # 座標・識別子を除き、候補が複数ある場合は先頭の列を採用しない。
+    candidates = []
     for f in field_defs:
-        if f["name"].lower() in FIELD_DENY:
+        key = f["name"].lower()
+        if key in FIELD_DENY or re.fullmatch(
+                r"(?:経度|緯度|[xy]|lon|lng|lat|latitude|longitude)(?:_?\d+|_?coord|_?deg|[（(].*[）)])?", key):
             continue
         if f["type"] not in ("Integer", "Integer64", "Real"):
             continue
-        vals = values_by_field.get(f["name"], [])
-        distinct = {v for v in vals if v is not None}
-        if len(distinct) >= 2:
-            return f["name"], f"数値型で値が {len(distinct)} 種類ある唯一の候補として推定"
+        candidates.append(f["name"])
+    # MAXALL の浸水深とそのランクが併記されている場合は従来どおり原値を使う。
+    if "浸水深" in candidates and set(candidates) <= {
+            "浸水深", "浸水深ﾗﾝｸ", "浸水深ランク", "流速ﾗﾝｸ", "流速ランク"}:
+        return "浸水深", "浸水深の原値を優先（MAXALL 形式）"
+    if len(candidates) == 1:
+        name = candidates[0]
+        for hint, label in FIELD_HINTS:
+            if name == hint:
+                return name, f"既知の属性名 '{name}' ({label}) に一致"
+        return name, "座標と識別子を除いた数値属性の候補が1列"
+    if candidates:
+        raise SystemExit(f"数値属性が複数あります。VALUE_FIELD を明示してください。候補: {candidates}")
 
     raise SystemExit(
         "値属性を自動判定できなかった. VALUE_FIELD を設定で明示すること. "
@@ -232,7 +248,9 @@ def classify_value_kind(field_type, values, explicit=None):
     vals = [v for v in values if v is not None]
     distinct = sorted({v for v in vals})
     if explicit and explicit != "auto":
-        return explicit, "設定で明示指定"
+        # 既存の変換処理・TileJSONでは depth が時間などの数値も含む。
+        kind = {"quantity": "depth", "category": "rank"}.get(explicit, explicit)
+        return kind, f"設定で明示指定（{explicit}）"
 
     if not distinct:
         raise SystemExit("値属性がすべて NULL. 入力データを確認すること")
@@ -276,8 +294,38 @@ def check_grid(geom, origin, step, path, fid):
             prev = (x, y)
 
 
+class CategoryIndex:
+    """順序のない区分の重なりをファイルをまたいで検出する。境界の共有は許可。"""
+
+    def __init__(self):
+        # 入力全体のジオメトリをPythonのメモリ上に載せない。
+        self.db = sqlite3.connect("")
+        self.db.execute("CREATE VIRTUAL TABLE bounds USING rtree(id, xmin, xmax, ymin, ymax)")
+        self.db.execute("CREATE TABLE shapes (id INTEGER PRIMARY KEY, src, geom)")
+
+    def add(self, geom, path, fid):
+        src = f"{path} FID={fid}"
+        if geom is None or geom.IsEmpty() or not geom.IsValid():
+            raise ValueError(f"区分ポリゴンが空または無効です。入力を修正してください。{src}")
+        x0, x1, y0, y1 = geom.GetEnvelope()
+        candidates = self.db.execute(
+            "SELECT src, geom FROM bounds JOIN shapes USING (id) "
+            "WHERE xmin < ? AND xmax > ? AND ymin < ? AND ymax > ?", (x1, x0, y1, y0))
+        for other_src, raw in candidates:
+            other = ogr.CreateGeometryFromWkb(raw)
+            if geom.Intersects(other) and not geom.Touches(other):
+                raise ValueError(f"区分の領域が重複しています。レイヤーを分けてください。{src} / {other_src}")
+        index = self.db.execute("INSERT INTO shapes(src,geom) VALUES(?,?)",
+                                (src, bytes(geom.ExportToWkb()))).lastrowid
+        self.db.execute("INSERT INTO bounds VALUES(?,?,?,?,?)", (index, x0, x1, y0, y1))
+
+    def close(self):
+        self.db.close()
+
+
 def inspect_file(path, value_field=None, value_kind=None, sample_limit=200000,
-                 *, src_srs="auto", auto_grid=True):
+                 *, src_srs="auto", auto_grid=True, tile_type="auto", legend=None,
+                 factor=0.01, offset=0.0, categories=None):
     ds = ogr.Open(path)
     if ds is None:
         raise SystemExit(f"開けない: {path}")
@@ -295,7 +343,9 @@ def inspect_file(path, value_field=None, value_kind=None, sample_limit=200000,
             raise SystemExit(f"CRS を判定できない。SRC_SRS を明示すること。{path}")
         srs = srs.Clone()
         if not srs.GetAuthorityCode(None):
-            srs.AutoIdentifyEPSG()
+            # AutoIdentifyEPSG の対象外でも WKT 自体が有効なことがある。
+            with osr.ExceptionMgr(useExceptions=False):
+                srs.AutoIdentifyEPSG()
     else:
         # Step 2 と同じ CRS でメッシュの単位と経緯度範囲を判定する。
         srs = osr.SpatialReference()
@@ -311,6 +361,7 @@ def inspect_file(path, value_field=None, value_kind=None, sample_limit=200000,
         "code": srs.GetAuthorityCode(None),
         "name": srs.GetName(),
         "is_geographic": geographic,
+        "wkt": srs.ExportToWkt() if not srs.GetAuthorityCode(None) else None,
     }
     raw_extent = layer.GetExtent()
     mesh_raw = detect_mesh(layer, projected=not geographic)
@@ -319,24 +370,56 @@ def inspect_file(path, value_field=None, value_kind=None, sample_limit=200000,
     if verify and not matched:
         raise SystemExit(f"投影格子の間隔を特定できない。MESH_SIZE を明示すること。{path}")
 
-    values_by_field = {f["name"]: [] for f in fields}
+    # 先頭に NULL しかない列も候補に残す。格子の推定と値の検査は別に行う。
+    edges = []
+    if geographic and mesh_raw and not matched and auto_grid:
+        for i, feat in enumerate(layer):
+            if i >= 300:
+                break
+            geom = feat.GetGeometryRef()
+            if geom:
+                for ring in _rings(geom):
+                    points = ring.GetPoints()
+                    edges.extend(math.dist(a[:2], b[:2]) for a, b in pairwise(points) if a != b)
+    layer.ResetReading()
+    if edges and min(mesh_raw[:2]) * 10 < median(edges):
+        raise ValueError(f"推定間隔 {mesh_raw[:2]} 度が代表辺長 {median(edges):g} 度に比べ極端に小さい。"
+                         "座標系と格子を確認して MESH_SIZE を指定してください")
+    picked, pick_reason = pick_value_field(fields, value_field)
+    ftype = next(f["type"] for f in fields if f["name"] == picked)
+    if ftype not in ("Integer", "Integer64", "Real"):
+        raise ValueError(f"属性 {picked} は {ftype} です。コード対応を確認し数値列を指定してください。"
+                         f"候補: {[f['name'] for f in fields]}")
+
     count = 0
+    sample = []
+    block = Counter()
+    audit = None
+    field_index = defn.GetFieldIndex(picked)
     for feat in layer:
         if verify:
             geom = feat.GetGeometryRef()
             if geom is not None:
                 check_grid(geom, (raw_extent[0], raw_extent[2]), matched["side_m"], path, feat.GetFID())
-        for f in fields:
-            if len(values_by_field[f["name"]]) < sample_limit:
-                values_by_field[f["name"]].append(feat.GetField(f["name"]))
+        value = feat.GetField(field_index)
+        if categories is not None and value is not None and (not legend or value != legend.nodata_rank):
+            categories.add(feat.GetGeometryRef(), path, feat.GetFID())
+        if count < sample_limit:
+            sample.append(value)
+        block[value] += 1
         count += 1
-    layer.ResetReading()
-
-    picked, pick_reason = pick_value_field(fields, values_by_field, value_field)
-    ftype = next(f["type"] for f in fields if f["name"] == picked)
-    kind, kind_reason = classify_value_kind(ftype, values_by_field[picked], value_kind)
-
-    vals = [v for v in values_by_field[picked] if v is not None]
+        if count % sample_limit == 0:
+            if audit is None:
+                kind, kind_reason = classify_value_kind(ftype, sample, value_kind)
+                audit = ValueAudit(kind, tile_type, legend, factor, offset)
+            audit.add(block)
+            block.clear()
+    if audit is None:
+        kind, kind_reason = classify_value_kind(ftype, sample, value_kind)
+        audit = ValueAudit(kind, tile_type, legend, factor, offset)
+    audit.add(block)
+    checked = audit.finish()
+    vals = [v for v in sample if v is not None]
     hist = Counter(vals) if kind == "rank" else None
 
     minx4326, miny4326, maxx4326, maxy4326 = transform_extent(raw_extent, srs)
@@ -383,14 +466,11 @@ def inspect_file(path, value_field=None, value_kind=None, sample_limit=200000,
         "value_max": max(vals) if vals else None,
         "value_distinct": len({v for v in vals}),
         "rank_histogram": {str(int(k)): v for k, v in sorted(hist.items())} if hist else None,
-        # 属性値は先頭 sample_limit 件しか読まない（数百万フィーチャの入力があるため）。
-        # NULL 件数・値域・種類数はいずれも「読んだ範囲での」値なので、母数は
-        # 全フィーチャ数ではなく実際に読んだ件数で数える。全件を母数にすると、
-        # 打ち切った分がまるごと NULL として計上される（石川県の MAXALL は
-        # 139 万件で、NULL 0 件なのに 119 万件 NULL と報告されていた）。
-        "value_sampled": len(values_by_field[picked]),
-        "value_truncated": len(values_by_field[picked]) < count,
-        "null_count": len(values_by_field[picked]) - len(vals),
+        # 従来の標本統計を維持する。全件のチェック結果は checked に分ける。
+        "value_sampled": len(sample),
+        "value_truncated": len(sample) < count,
+        "null_count": len(sample) - len(vals),
+        "checked": checked,
         "mesh": mesh,
     }
 
@@ -421,12 +501,18 @@ def build_report(result):
     a(f"| メッシュ | {d['mesh_label']} | {d['mesh_reason']} |")
     a(f"| 最大ZL | {d['max_zoom']} | {d['max_zoom_reason']} |")
     a(f"| 最小ZL | {d['min_zoom']} | 設定値 |")
-    a(f"| 入力 CRS | {d['srs']} | {d['srs_reason']} |")
+    source = result["files"][0]["crs"]
+    source_label = source["name"] if source["wkt"] else d["srs"]
+    a(f"| 入力 CRS | {source_label} | {d['srs_reason']} |")
     grid = "元の投影座標でラスタライズ" if d["grid_bounds"] else "経緯度格子でラスタライズ"
-    a(f"| 変換用 CRS | {d['grid_srs']} | {grid} |")
+    grid_label = source_label if d["grid_srs"] == d["srs"] else d["grid_srs"]
+    a(f"| 変換用 CRS | {grid_label} | {grid} |")
     a("")
 
-    if d["value_kind"] == "depth":
+    if d["representation"] == "category":
+        a("> 順序を持たない区分です。区分コードごとに色を指定し、重複する区域は別レイヤーに分けます。")
+        a("")
+    elif d["value_kind"] == "depth":
         a("> 元データが実数値なので、**パレットPNG・数値PNG のどちらでも出力できる**。")
         a("> `TILE_TYPE` で選ぶ。既定は `numeric`（指定の係数とオフセットで量子化）。")
         a("")
@@ -435,14 +521,50 @@ def build_report(result):
         a("> ランク値から元の実数値は復元できないため、数値PNGにする意味がない。")
         a("")
 
+    if "indicator" in result:
+        info = result["indicator"]
+        a("## 指標")
+        a("")
+        a(f"- {info['hazard']}　{info['name']}（{info['representation']}）")
+        if info.get("unit"):
+            note = {"inferred": "（推定）", "documented": "（公表資料）"}.get(info.get("unit_status"), "")
+            a(f"- 単位　{info['unit']}{note}")
+        for key, label in (("time_reference", "時間の基準"), ("edition", "版"),
+                           ("scenario", "想定条件"), ("source", "根拠")):
+            if key in info:
+                a(f"- {label}　{info[key]}")
+        a("")
+
+    if "forcing" in result:
+        rain = result["forcing"]
+        area = "公表図に記載なし" if rain["area_km2"] is None else f"{rain['area_km2']:g} km²"
+        a("## 前提降雨")
+        a("")
+        a(f"- {rain['scenario']}（{rain['region']}）　対象面積 {area}")
+        a(f"- {rain['duration_hr']:g}時間雨量 {rain['rainfall_mm']:g} mm")
+        if "rainfall_1h_mm" in rain:
+            a(f"- 1時間雨量 {rain['rainfall_1h_mm']:g} mm")
+        a(f"- [採用値の公表資料]({rain['source']})　[検算用の地域別降雨表]({RAINFALL_SOURCE})")
+        for warning in result["forcing_warnings"]:
+            a(f"- **警告**　{warning}")
+        a("")
+
     a("## 解像度")
     a("")
-    a("| ZL | タイル解像度 (m/px) | メッシュ1辺との比 |")
+    step = d["grid_step"]
+    dims = d["grid_size"]
+    unit = "m" if d["grid_bounds"] else "度"
+    gen = result["generation"]
+    a(f"- ラスタライズ間隔　{step[0]:.10g} × {step[1]:.10g} {unit}")
+    a(f"- 拡大前の想定画素数　{dims[0]:,} × {dims[1]:,} px")
+    a(f"- GDAL {gen['gdal']}　{gen['tiler']}（既定方式）　{gen['upscale']}倍　最大・下位ZLとも nearest")
+    a("")
+    a("| ZL | タイル解像度 (m/px) | ラスタライズ間隔との比 |")
     a("|----|--------------------|------------------|")
     mesh_m = d.get("mesh_side_m")
     for z in range(max(0, d["max_zoom"] - 4), d["max_zoom"] + 2):
         res = tile_resolution(z, d["center_lat"])
-        ratio = f"{mesh_m / res:.2f} px/メッシュ" if mesh_m else "—"
+        ratio = f"{mesh_m / res:.2f} px" if mesh_m else "—"
         mark = "  ← 採用" if z == d["max_zoom"] else ""
         a(f"| {z} | {res:.3f} | {ratio}{mark} |")
     a("")
@@ -456,10 +578,12 @@ def build_report(result):
         a("")
         a(f"- レイヤ: `{f['layer']}` / {f['geometry_type']} / {f['feature_count']} フィーチャ")
         crs = f["crs"]
-        a(f"- CRS: {crs['authority']}:{crs['code']} ({crs['name']})")
+        crs_id = f"{crs['authority']}:{crs['code']}" if crs["code"] else "コードなし"
+        a(f"- CRS: {crs_id} ({crs['name']})")
         e = f["extent"]
         a(f"- 範囲: {e['minx']:.5f}, {e['miny']:.5f} 〜 {e['maxx']:.5f}, {e['maxy']:.5f}")
-        a(f"- 属性: {', '.join('%s (%s)' % (x['name'], x['type']) for x in f['fields'])}")
+        attributes = ", ".join(f"{x['name']} ({x['type']})" for x in f["fields"])
+        a(f"- 属性: {attributes}")
         scope = (f"先頭 {f['value_sampled']:,} 件を読んだ範囲"
                  if f.get("value_truncated") else "全件")
         a(f"- 値属性 `{f['value_field']}` ({f['value_field_type']}): "
@@ -471,6 +595,17 @@ def build_report(result):
         if f.get("value_truncated"):
             a("  - ※ 値域は読んだ範囲のもの。タイルに書く値域は Step 4 が"
               "ラスター全体から取り直すので、こことは一致しないことがある")
+        check = f["checked"]
+        a(f"- 全件検査　有効 {check['valid']:,} 件、NULL {check['null']:,} 件、"
+          f"透明コード {check['nodata']:,} 件。値域 {check['minimum']} 〜 {check['maximum']}")
+        if "codes" in check:
+            a(f"- 全件の区分別件数　{check['codes']}")
+        if "positive_to_zero" in check:
+            a(f"- 数値PNGで正から0への丸め　{check['positive_to_zero']:,} 件")
+            if check["positive_to_zero"]:
+                a("- **警告**　正の値が0になります。刻み幅と数値PNGの表現範囲を確認してください。")
+        if "rank_changes" in check:
+            a(f"- 丸めによる区分変更の見込み　{check['rank_changes']:,} 件")
         if f["mesh"]:
             m = f["mesh"]
             matched = m["matched"]["name"] if m["matched"] else "規定の細分メッシュに一致せず"
@@ -487,8 +622,16 @@ def main(argv=None):
     ap.add_argument("--dataset-id", required=True)
     ap.add_argument("--pattern", default=None, help="ファイル名に含まれる文字列で絞り込む")
     ap.add_argument("--value-field", default="auto")
-    ap.add_argument("--value-kind", default="auto", choices=["auto", "rank", "depth"])
+    ap.add_argument("--value-kind", default="auto", choices=["auto", "rank", "depth", "quantity", "category"])
     ap.add_argument("--tile-type", default="auto", choices=["auto", "palette", "numeric"])
+    ap.add_argument("--rankdef")
+    ap.add_argument("--factor", type=float, default=0.01)
+    ap.add_argument("--offset", type=float, default=0)
+    ap.add_argument("--unit", default="m")
+    ap.add_argument("--indicator", nargs=7, metavar=("HAZARD", "NAME", "BASIS", "TIME",
+                                                     "EDITION", "SOURCE", "SCENARIO"))
+    ap.add_argument("--upscale", type=int, default=2)
+    ap.add_argument("--resampling", choices=["near", "nearest"], default="near")
     ap.add_argument("--min-zoom", type=int, default=9)
     ap.add_argument("--max-zoom", default="auto")
     ap.add_argument("--max-zoom-margin", type=int, default=3,
@@ -497,17 +640,38 @@ def main(argv=None):
     ap.add_argument("--mesh-size", default="auto", help="'auto' または 1辺のメートル数")
     ap.add_argument("--srs", default="auto")
     ap.add_argument("--raster-grid", choices=["auto", "geographic"], default="auto")
+    ap.add_argument("--forcing", nargs=7, metavar=("SCENARIO", "REGION", "HOURS", "AREA",
+                                                    "MM", "SOURCE", "MM_1H"))
     ap.add_argument("-o", "--outdir", required=True)
     a = ap.parse_args(argv)
+
+    try:
+        forcing, warnings = check_forcing(*a.forcing) if a.forcing else (None, [])
+    except (ValueError, OSError) as exc:
+        raise SystemExit(f"前提降雨の設定を確認してください。{exc}") from exc
+    for warning in warnings:
+        print(f"警告: {warning}", file=sys.stderr)
 
     paths = list_inputs(a.src_dir, a.pattern)
     if not paths:
         raise SystemExit(f"入力が見つからない: {a.src_dir} (pattern={a.pattern})")
 
-    files = [inspect_file(p, a.value_field, a.value_kind, src_srs=a.srs,
-                          auto_grid=a.raster_grid == "auto" and a.mesh_size == "auto")
-             for p in paths]
-    if len({(f["crs"]["authority"], f["crs"]["code"]) for f in files}) != 1:
+    categories = CategoryIndex() if a.value_kind == "category" else None
+    try:
+        legend = rankdef.load(a.rankdef) if a.rankdef else None
+        if legend and legend.kind == "category" and categories is None:
+            raise ValueError("順序のない区域区分の凡例には VALUE_KIND=category を指定してください")
+        files = [inspect_file(p, a.value_field, a.value_kind, src_srs=a.srs,
+                              auto_grid=a.raster_grid == "auto" and a.mesh_size == "auto",
+                              tile_type=a.tile_type, legend=legend, factor=a.factor, offset=a.offset,
+                              categories=categories)
+                 for p in paths]
+    except (ValueError, OSError) as exc:
+        raise SystemExit(f"入力検査で変換を中止しました。{exc}") from exc
+    finally:
+        if categories is not None:
+            categories.close()
+    if len({(f["crs"]["authority"], f["crs"]["code"], f["crs"]["wkt"]) for f in files}) != 1:
         raise SystemExit("入力の CRS が混在している。座標系ごとにデータセットを分けること")
 
     kinds = {f["value_kind"] for f in files}
@@ -524,18 +688,24 @@ def main(argv=None):
             "VALUE_FIELD を明示するか、データセットを分けること"
         )
 
-    # タイル種別
+    # 値種別と出力の組み合わせは ValueAudit で検査済み。
     if a.tile_type != "auto":
         tile_type, tile_reason = a.tile_type, "設定で明示指定"
-        if value_kind == "rank" and tile_type == "numeric":
-            raise SystemExit(
-                "元データが離散ランクなので数値PNGにはできない "
-                "(ランクから元の実数値は復元できない). TILE_TYPE=palette にすること"
-            )
     elif value_kind == "rank":
         tile_type, tile_reason = "palette", "元データが離散ランクのため（数値PNGは選べない）"
     else:
         tile_type, tile_reason = "numeric", "元データが実数値のため（パレットPNGも選択可）"
+
+    representation = ("category" if a.value_kind == "category" else
+                      "rank" if value_kind == "rank" else "quantity")
+    unit = a.unit if tile_type == "numeric" else legend.unit
+    if tile_type == "numeric" and legend and (legend.unit != unit or not legend.intervals):
+        raise SystemExit("数値PNGの比較用凡例には同じ単位としきい値が必要です。不要なら RANK_DEF を空にしてください")
+    try:
+        indicator = indicator_metadata(*(a.indicator or [""] * 7), representation=representation,
+                                       unit=unit)
+    except ValueError as exc:
+        raise SystemExit(f"指標の設定を確認してください。{exc}") from exc
 
     # CRS
     crs0 = files[0]["crs"]
@@ -545,7 +715,9 @@ def main(argv=None):
         srs = f"{crs0['authority']}:{crs0['code']}"
         srs_reason = f"入力に埋め込まれた CRS ({crs0['name']})"
     else:
-        raise SystemExit("CRS を判定できない。SRC_SRS を設定で明示すること")
+        # 自治体が独自の投影定義を配布することがある。近似するEPSGには置き換えない。
+        srs = crs0["wkt"]
+        srs_reason = f"入力のWKTを保持（{crs0['name']}、EPSGコードなし）"
 
     # 範囲と中心緯度
     minx = min(f["extent"]["minx"] for f in files)
@@ -583,7 +755,7 @@ def main(argv=None):
             mesh_side_m = m["matched"]["side_m"]
             mesh_label = m["matched"]["name"]
             # 3次メッシュ (基準地域メッシュ) は緯度30″×経度45″. その分割数が細分メッシュの分母.
-            division = int(round(30.0 / m["matched"]["lat_sec"]))
+            division = round(30.0 / m["matched"]["lat_sec"])
             mesh_reason = (
                 f"頂点座標の間隔を実測（{mesh_step_label(m)}）"
                 f" → 細分メッシュ 1/{division}（3次メッシュの{division}分割）"
@@ -605,6 +777,18 @@ def main(argv=None):
                 "投影座標系の入力では格子を決められないため MESH_SIZE を明示すること"
             )
 
+    source_sizes = {f["mesh"]["matched"]["side_m"]
+                    if f["mesh"] and f["mesh"]["matched"] else None for f in files}
+    source_size = next(iter(source_sizes)) if len(source_sizes) == 1 else None
+    if a.mesh_size != "auto" and not source_size:
+        mesh_label = f"ラスタライズ間隔 {mesh_side_m:g} m相当（元の格子幅は未確定）"
+    if source_size and source_size != mesh_side_m:
+        mesh_label = f"原典 {source_size:g} m、ラスタライズ {mesh_side_m:g} m相当"
+    if representation == "category" and a.mesh_size != "auto":
+        source_size = None
+        mesh_label = f"ラスタライズ間隔 {mesh_side_m:g} m相当（区域ポリゴン）"
+        mesh_reason = "出力格子に指定した間隔。原典のメッシュ解像度は不明"
+
     if projected:
         # -tap は 0 を原点とするため、入力の左下を基準に範囲を固定する。
         lon_step = lat_step = None
@@ -622,6 +806,21 @@ def main(argv=None):
             return lower + math.ceil((distance - 1e-6) / mesh_side_m) * mesh_side_m
 
         grid_bounds = [x0, y0, upper("maxx", x0), upper("maxy", y0)]
+
+    if not projected and (not lon_step or not lat_step):
+        raise SystemExit("格子間隔を判定できません。元の解像度を確認し MESH_SIZE を指定してください")
+    if a.upscale < 1:
+        raise SystemExit("UPSCALE は正の整数を指定してください")
+    if projected:
+        width = round((grid_bounds[2] - grid_bounds[0]) / mesh_side_m)
+        height = round((grid_bounds[3] - grid_bounds[1]) / mesh_side_m)
+        spacing = [mesh_side_m, mesh_side_m]
+    else:
+        width = math.ceil(maxx / lon_step) - math.floor(minx / lon_step)
+        height = math.ceil(maxy / lat_step) - math.floor(miny / lat_step)
+        spacing = [lon_step, lat_step]
+    if width < 1 or height < 1 or max(width, height) * a.upscale > 2**31 - 1:
+        raise SystemExit(f"想定画素数が不正です（{width} × {height}）。座標系と MESH_SIZE を確認してください")
 
     # 最大ZL
     if a.max_zoom != "auto":
@@ -647,6 +846,11 @@ def main(argv=None):
         "files": files,
         "decisions": {
             "value_field": value_field,
+            "representation": representation,
+            "nodata_rank": legend.nodata_rank if tile_type == "palette" else None,
+            "grid_step": spacing,
+            "grid_size": [width, height],
+            "source_mesh_side_m": source_size,
             "value_field_reason": files[0]["value_field_reason"],
             "value_kind": value_kind,
             "value_kind_reason": files[0]["value_kind_reason"],
@@ -668,6 +872,16 @@ def main(argv=None):
             "bounds": [minx, miny, maxx, maxy],
         },
     }
+
+    result["generation"] = {
+        "gdal": gdal.VersionInfo("RELEASE_NAME"), "tiler": "gdal raster tile", "legacy": False,
+        "upscale": a.upscale, "resampling": "nearest", "overview_resampling": "nearest",
+    }
+    if indicator:
+        result["indicator"] = indicator
+    if forcing:
+        result["forcing"] = forcing
+        result["forcing_warnings"] = warnings
 
     os.makedirs(a.outdir, exist_ok=True)
     with open(os.path.join(a.outdir, "inputs.json"), "w", encoding="utf-8") as f:

@@ -34,11 +34,13 @@ GRAY_TIF="$WORK_DIR/value.tif"
 HIRES_TIF="$WORK_DIR/value_hires.tif"
 
 # 値の型: ランクは整数、値は実数。
-# ランクの 0 は「浸水なし」を意味する実データ値なので -init 0 でよい。
+# 凡例の透明コードを背景に使う。0 が有効な区分の凡例にも対応する。
 # 実数値は 0 が有効値になりうるため、nodata を別に立てる。
 if [[ "$tile_type" == "palette" ]]; then
-  ot="Int32"; init=0; nodata_args=()
-  log "ランクラスターを作る（0 = 浸水なし）"
+  ot="Int32"; init="$(decision nodata_rank)"; nodata_args=()
+  [[ -n "$init" ]] || init=0
+  if [[ "$init" != 0 ]]; then nodata_args=(-a_nodata "$init"); fi
+  log "区分ラスターを作る（$init = 透明）"
 else
   ot="Float32"; init=-9999; nodata_args=(-a_nodata -9999)
   log "実数値ラスターを作る（-9999 = 無効値）"
@@ -56,6 +58,10 @@ run gdal_rasterize \
   -co COMPRESS=DEFLATE -co PREDICTOR=2 -co TILED=YES \
   -l prepared \
   "$IN_GPKG" "$GRAY_TIF"
+
+if [[ "$(decision representation)" == "category" ]]; then
+  run python3 "$TOOLS_DIR/check_category_coverage.py" "$IN_GPKG" "$GRAY_TIF" "$init"
+fi
 
 if [[ "$UPSCALE" -gt 1 ]]; then
   read -r hi_x hi_y < <(python3 -c 'import sys

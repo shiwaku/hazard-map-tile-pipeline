@@ -84,13 +84,15 @@ def validate_palette(tiles_dir, legend_path, ext="png", max_report=12):
         title = next((i["title"] for i in items if (i["r"], i["g"], i["b"]) == c), "—")
         print(f"  {mark} rgb{c} {n:>10,} px  {title}")
 
-    ok = True
+    ok = bool(seen)
+    if not ok:
+        print("NG: タイルが0枚または全画素が透明。属性・凡例・格子を確認してください")
     if bad_colors:
         ok = False
         print(f"\nNG: 凡例に無い色が {len(bad_colors)} 種類 / "
               f"{sum(bad_colors.values()):,} px 出現した")
         print(f"    ZL別: {dict(sorted(bad_by_zoom.items()))}")
-        for c, n in list(sorted(bad_colors.items(), key=lambda kv: -kv[1]))[:max_report]:
+        for c, n in sorted(bad_colors.items(), key=lambda kv: -kv[1])[:max_report]:
             print(f"      rgb{c}  {n:,} px")
         print("    縮小方法が near 以外になっていないか確認すること")
     if semi_transparent:
@@ -141,7 +143,9 @@ def validate_numeric(tiles_dir, tilejson_path, ext="png"):
     if vmin_exp is not None:
         print(f"元ラスターの値域: {vmin_exp} 〜 {vmax_exp}")
 
-    ok = True
+    ok = vmin is not None
+    if not ok:
+        print("NG: タイルが0枚または全画素が透明。属性・欠損値・格子を確認してください")
     if out_of_range:
         ok = False
         print(f"\nNG: 元ラスターの値域から外れた画素が {out_of_range:,} px ある"

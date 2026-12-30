@@ -1,0 +1,21 @@
+# 検証用。配布範囲は市外も含む。元の.prjの定義を使い、位置の確定は保留。
+DATASET_ID="nagoya-tsunami-start"
+DATASET_NAME="津波 浸水開始時間（区分・検証用）"
+SRC_DIR="data/nagoya-tsunami-start"
+SRC_ENCODING="CP932"
+VALUE_FIELD="浸水時間"
+VALUE_KIND="rank"
+TILE_TYPE="palette"
+RANK_DEF="colors/nagoya-tsunami-start.json"
+# 配布ポリゴンの辺長は約10 m。頂点にミリメートル単位のずれがある。
+MESH_SIZE=10
+HAZARD_TYPE="津波"
+INDICATOR_NAME="浸水開始時間"
+UNIT_STATUS="documented"
+TIME_REFERENCE="地震発生から浸水深が30 cmに達するまで"
+DATA_VERSION="令和7年8月時点"
+INDICATOR_SOURCE="https://www.city.nagoya.jp/_res/projects/default_project/_page_/001/036/301/a1hm-tsunami03nakamura-atsuta-nakagawa.pdf"
+SCENARIO="最大クラスの津波"
+DESCRIPTION="公表図と照合した9区分。コードは区分の上端に対応し、地点ごとの到達時刻は復元できません。位置は検証中です。"
+ATTRIBUTION="名古屋市 津波ハザードマップ（CC BY 4.0）を加工 https://data.bodik.jp/dataset/231002_0200030000_32"
+FETCH_URL="https://data.bodik.jp/dataset/e53bb07f-186d-4a1a-a4cd-23246e13007c/resource/a5853a85-0451-4649-8f12-7c6ef1258881/download/tsunami_hazard_map-inundation_start_time.zip"

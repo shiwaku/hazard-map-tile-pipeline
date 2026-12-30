@@ -17,6 +17,11 @@ args=(
   --value-field "$VALUE_FIELD"
   --value-kind "$VALUE_KIND"
   --tile-type "$TILE_TYPE"
+  --rankdef "$RANK_DEF"
+  --factor "$NUM_FACTOR" --offset "$NUM_OFFSET" --unit "$NUM_UNIT"
+  --indicator "$HAZARD_TYPE" "$INDICATOR_NAME" "$UNIT_STATUS" "$TIME_REFERENCE"
+              "$DATA_VERSION" "$INDICATOR_SOURCE" "$SCENARIO"
+  --upscale "$UPSCALE" --resampling "$TILE_RESAMPLING"
   --min-zoom "$MIN_ZOOM"
   --max-zoom "$MAX_ZOOM"
   --max-zoom-margin "$MAX_ZOOM_MARGIN"
@@ -24,15 +29,12 @@ args=(
   --mesh-size "$MESH_SIZE"
   --srs "$SRC_SRS"
   --raster-grid "$RASTER_GRID"
+  --forcing "$FORCING_SCENARIO" "$FORCING_REGION" "$FORCING_DURATION_HR" "$FORCING_AREA_KM2"
+            "$FORCING_RAINFALL_MM" "$FORCING_SOURCE" "$FORCING_RAINFALL_1H_MM"
   -o "$INSPECT_DIR"
 )
 [[ -n "$SRC_PATTERN" ]] && args+=(--pattern "$SRC_PATTERN")
 
 python3 "$TOOLS_DIR/inspect_inputs.py" "${args[@]}"
-
-tile_type="$(decision tile_type)"
-if [[ "$tile_type" == "palette" && -z "$RANK_DEF" ]]; then
-  warn "タイル種別が palette だが RANK_DEF が未設定。colors/ の定義を指定すること"
-fi
 
 log "完了: $INSPECT_DIR/report.md"

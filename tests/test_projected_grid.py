@@ -2,11 +2,11 @@
 
 import json
 import math
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
 from osgeo import gdal, ogr, osr
@@ -32,10 +32,10 @@ def crs(epsg):
     return srs
 
 
-def make_grid(path, origin, step, epsg=2449):
+def make_grid(path, origin, step, epsg=2449, *, codes=None, as_integer=False):
     with ogr.GetDriverByName("ESRI Shapefile").CreateDataSource(str(path)) as ds:
         layer = ds.CreateLayer(path.stem, crs(epsg) if epsg else None, ogr.wkbPolygon)
-        layer.CreateField(ogr.FieldDefn("measure", ogr.OFTReal))
+        layer.CreateField(ogr.FieldDefn("measure", ogr.OFTInteger if as_integer else ogr.OFTReal))
         for row, col in np.ndindex(CODES.shape):
             x, y = origin[0] + step * col, origin[1] + step * row
             ring = ogr.Geometry(ogr.wkbLinearRing)
@@ -46,7 +46,8 @@ def make_grid(path, origin, step, epsg=2449):
             feat = ogr.Feature(layer.GetLayerDefn())
             feat.SetGeometry(geom)
             if (col, row) != HOLE:
-                feat.SetField("measure", float(CODES[row, col] / 10000))
+                value = codes(col, row) if codes is not None else CODES[row, col] / 10000
+                feat.SetField("measure", int(value) if as_integer else float(value))
             layer.CreateFeature(feat)
 
 
@@ -124,7 +125,7 @@ class ProjectedGrid(unittest.TestCase):
         cmd = [shutil.which("bash") or "bash", "scripts/run_pipeline.sh", "grid.conf"]
         if fail:
             cmd.extend(["--to", "1"])
-        result = subprocess.run(cmd, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        result = subprocess.run(cmd, check=False, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 encoding="utf-8", errors="replace")
         if fail:
             self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -179,6 +180,106 @@ class ProjectedGrid(unittest.TestCase):
             self.assertEqual(ds.GetSpatialRef().GetAuthorityCode(None), "4326")
             self.assertAlmostEqual(ds.GetGeoTransform()[1], 0.225 / 3600)
         self.assertFalse((dst / "work/xyz.vrt").exists())
+
+    def test_source_centres_on_finer_geographic_grid(self):
+        # 元は5 mの投影格子。原点も間隔も異なる経緯度格子で中心の消失と値の違いを別々に数える。
+        x0, y0 = -25000, -95000
+        make_grid(self.root / "data/grid.shp", (x0, y0), 5)
+        dst = self.pipeline("numeric", 18, "RASTER_GRID=geographic", "MESH_SIZE=2.5")
+        tj = json.loads((dst / "tiles/tiles.json").read_text(encoding="utf-8"))
+        self.assertEqual(tj["datapng"]["mesh_side_m"], 5)
+        forward = osr.CoordinateTransformation(crs(2449), crs(4326))
+        tiles = read_tiles(dst / "tiles", 18)
+        changed = [0, 0]
+        missing = [0, 0]
+        centres = set()
+        with gdal.Open(str(dst / "work/value.tif")) as raster:
+            values = raster.ReadAsArray()
+            x, dx, _, y, _, dy = raster.GetGeoTransform()
+            for row, col in np.ndindex(CODES.shape):
+                if CODES[row, col] == -1:
+                    continue
+                lon, lat, _ = forward.TransformPoint(x0 + (col + .5) * 5, y0 + (row + .5) * 5)
+                rc = math.floor((lat - y) / dy), math.floor((lon - x) / dx)
+                centres.add(rc)
+                i, j = pixel_indices(lon, lat, 18)
+                tile = tiles.get((i // 256, j // 256))
+                px = tile[j % 256, i % 256] if tile is not None else (0, 0, 0, 0)
+                png = int.from_bytes(bytes(px[:3]), "big", signed=True) if px[3] else None
+                raw = round(float(values[rc]) / FACTOR) if values[rc] != -9999 else None
+                for level, code in enumerate((raw, png)):
+                    if code is None:
+                        missing[level] += 1
+                    elif code != CODES[row, col]:
+                        changed[level] += 1
+        self.assertEqual(len(centres), SIDE**2 - 1)
+        self.assertEqual(missing, [0, 0])
+        self.assertEqual(changed, [0, 0])
+
+    def test_integer_duration_and_null(self):
+        make_grid(self.root / "data/grid.shp", (-25000, -95000), 5,
+                  codes=lambda col, row: col, as_integer=True)
+        dst = self.pipeline("numeric", 18, "VALUE_KIND=quantity", "NUM_UNIT=h", "NUM_FACTOR=1",
+                            "RANK_DEF=", "HAZARD_TYPE=洪水", "INDICATOR_NAME=浸水継続時間",
+                            "TIME_REFERENCE=浸水開始後", "UNIT_STATUS=documented")
+        tj = json.loads((dst / "tiles/tiles.json").read_text(encoding="utf-8"))
+        self.assertEqual(tj["indicator"]["name"], "浸水継続時間")
+        self.assertEqual(tj["indicator"]["unit"], "h")
+        self.assertEqual(tj["datapng"]["numeric"]["unit"], "h")
+        self.assertEqual(tj["datapng"]["value_kind"], "depth")  # 既存の読み手向け
+        report = (dst / "inspect/report.md").read_text(encoding="utf-8")
+        self.assertIn("浸水継続時間", report)
+        self.assertNotIn("浸水深", report)
+        with gdal.Open(str(dst / "work/value.tif")) as raster:
+            values = raster.ReadAsArray()
+            self.assertEqual(values[-1, 0], 0)
+            self.assertEqual(values[SIDE - 1 - HOLE[1], HOLE[0]], -9999)
+        tiles = read_tiles(dst / "tiles", 18)
+        self.assertTrue(any(np.any(np.all(img == [0, 0, 0, 255], axis=2)) for img in tiles.values()))
+
+    def test_category_keeps_zero_and_unreached_separate_from_null(self):
+        make_grid(self.root / "data/grid.shp", (-25000, -95000), 5,
+                  codes=lambda col, row: col % 2, as_integer=True)
+        legend = {"id": "states", "nodata_rank": 255, "ranks": [
+            {"rank": 0, "title": "対象", "rgb": [100, 0, 0]},
+            {"rank": 1, "title": "未到達", "rgb": [0, 100, 0]}]}
+        (self.root / "colors/states.json").write_text(json.dumps(legend), encoding="utf-8")
+        dst = self.pipeline("palette", 18, "VALUE_KIND=category", "RANK_DEF=colors/states.json",
+                            "HAZARD_TYPE=津波", "INDICATOR_NAME=対象区分")
+        tj = json.loads((dst / "tiles/tiles.json").read_text(encoding="utf-8"))
+        legend = json.loads((dst / "tiles/legend.json").read_text(encoding="utf-8"))
+        self.assertEqual(tj["indicator"]["representation"], "category")
+        self.assertEqual(tj["indicator"], legend["indicator"])
+        self.assertNotIn("mesh_side_m", tj["datapng"])
+        with gdal.Open(str(dst / "work/value.tif")) as raster:
+            values = raster.ReadAsArray()
+            self.assertEqual(values[-1, 0], 0)
+            self.assertEqual(values[-1, 1], 1)
+            self.assertEqual(values[SIDE - 1 - HOLE[1], HOLE[0]], 255)
+        colors = set()
+        for img in read_tiles(dst / "tiles", 18).values():
+            colors.update(map(tuple, np.unique(img.reshape(-1, 4), axis=0)))
+        self.assertEqual(colors, {(0, 0, 0, 0), (100, 0, 0, 255), (0, 100, 0, 255)})
+
+    def test_no_data_does_not_erase_visible_category(self):
+        make_grid(self.root / "data/a.shp", (-25000, -95000), 5,
+                  codes=lambda col, row: 1 if col < 8 else -1, as_integer=True)
+        make_grid(self.root / "data/b.shp", (-25000, -95000), 5,
+                  codes=lambda col, row: 2 if col >= 8 else -1, as_integer=True)
+        dst = self.pipeline("palette", 18, "VALUE_KIND=category", "RANK_DEF=colors/ksj-hazard-area.json",
+                            "HAZARD_TYPE=洪水", "INDICATOR_NAME=区分")
+        with gdal.Open(str(dst / "work/value.tif")) as raster:
+            values = raster.ReadAsArray()
+            self.assertEqual(values[-1, 0], 1)
+            self.assertEqual(values[-1, 8], 2)
+            self.assertEqual(values[SIDE - 1 - HOLE[1], HOLE[0]], -1)
+
+    def test_duplicate_categories(self):
+        for i in ("a", "b"):
+            make_grid(self.root / f"data/{i}.shp", (-25000, -95000), 5,
+                      codes=lambda col, row: 1, as_integer=True)
+        error = self.pipeline("palette", 18, "VALUE_KIND=category", fail=True)
+        self.assertIn("領域が重複", error)
 
     def test_misaligned_inputs(self):
         make_grid(self.root / "data/a.shp", (-25000, -95000), 5)

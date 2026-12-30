@@ -23,6 +23,14 @@ mkdir -p "$WORK_DIR"
 OUT_GPKG="$WORK_DIR/prepared.gpkg"
 LAYER="prepared"
 
+# NULL や明示された透明コードで、重なる有効な区分を上書きしない。
+field="\"${value_field//\"/\"\"}\""
+where="$field IS NOT NULL"
+if [[ "$value_kind" == "rank" ]]; then
+  nodata="$(decision nodata_rank)"
+  [[ -z "$nodata" ]] || where+=" AND $field <> $nodata"
+fi
+
 # 値カラムの作り方を決める
 if [[ "$value_kind" == "depth" && "$tile_type" == "palette" ]]; then
   [[ -n "$RANK_DEF" ]] || die "実数値をパレットPNGにするにはランク定義 (RANK_DEF) が必要"
@@ -30,7 +38,7 @@ if [[ "$value_kind" == "depth" && "$tile_type" == "palette" ]]; then
                  | sed 's/ AS rank$/ AS _value/')"
   log "実数値 → ランク分類を適用する（$(basename "$RANK_DEF")）"
 else
-  value_expr="\"$value_field\" AS _value"
+  value_expr="$field AS _value"
 fi
 
 feature_count() {
@@ -50,7 +58,7 @@ convert_one() {
     -nln "$LAYER"
     -nlt MULTIPOLYGON
     -dialect SQLITE
-    -sql "SELECT geometry AS geom, $value_expr FROM \"$layer_name\" WHERE \"$value_field\" IS NOT NULL"
+    -sql "SELECT geometry AS geom, $value_expr FROM \"${layer_name//\"/\"\"}\" WHERE $where"
   )
   [[ "$makevalid" == "true" ]] && cmd+=(-makevalid)
   [[ $first -eq 1 ]] && cmd+=(-lco SPATIAL_INDEX=YES)

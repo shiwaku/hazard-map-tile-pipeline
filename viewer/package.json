@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "ハザードマップのパレットPNG・数値PNGを表示し、地点の値や区分を読み取るビューワ",
+  "description": "ハザードマップのPMTiles（可逆WebP）とXYZタイル（PNG）を表示し、地点の値や区分を読み取るビューワ",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

@@ -57,6 +57,26 @@ export interface TileJson {
   bounds: [number, number, number, number]
   center: [number, number, number]
   format: string
+  indicator?: {
+    hazard: string
+    name: string
+    representation: 'quantity' | 'rank' | 'category'
+    unit?: string
+    unit_status?: 'documented' | 'inferred'
+    time_reference?: string
+    edition?: string
+    source?: string
+    scenario?: string
+  }
+  forcing?: {
+    scenario: string
+    region: string
+    duration_hr: number
+    area_km2: number | null
+    rainfall_mm: number
+    rainfall_1h_mm?: number
+    source: string
+  }
   datapng?: {
     tile_type: 'palette' | 'numeric'
     value_kind: 'rank' | 'depth'
@@ -109,20 +129,27 @@ export function tileType(def: DatasetDef): 'palette' | 'numeric' {
 export function describe(def: DatasetDef): string {
   const dp = datapngOf(def)
   const lines: string[] = []
+  const info = def.tilejson.indicator
+  if (info) {
+    lines.push([info.hazard, info.name, info.edition].filter(Boolean).join('・'))
+    if (info.scenario) lines.push(info.scenario)
+    if (info.time_reference) lines.push(info.time_reference)
+  }
   if (def.tilejson.description) lines.push(def.tilejson.description)
   if (dp.tile_type) {
-    const kind = dp.value_kind === 'rank' ? '離散ランク' : '実数値'
+    const kind = info?.representation === 'category' ? '区分コード'
+      : dp.value_kind === 'rank' ? '離散ランク' : '実数値'
     const type = dp.tile_type === 'palette' ? '区分' : '数値'
     const format = def.archive ? 'PMTiles・可逆WebP' : 'XYZ・PNG'
     lines.push(`元データ: ${kind}（属性 ${dp.value_field}） → ${type}（${format}）`)
     if (dp.tile_type === 'numeric') {
       lines.push('画素値から実数を復元できる。クリックで値を読み取れる。')
     } else {
-      lines.push('凡例に定義された色だけが使われる。クリックで該当ランクを引ける。')
+      lines.push('クリックした地点の色から凡例の区分を読み取れる。')
     }
   }
   lines.push('クリックした地点は最大ズームで読み取ります。縮小表示の色と異なる場合があります。')
-  if (dp.mesh) lines.push(`メッシュ: ${dp.mesh}`)
+  if (dp.mesh) lines.push(`格子: ${dp.mesh}`)
   lines.push(`ZL ${def.tilejson.minzoom}–${def.tilejson.maxzoom}`)
   return lines.join('\n')
 }
@@ -287,7 +314,7 @@ export function formatNumeric(value: number, spec: NumericSpec): string {
     const [base, exponent = '0'] = String(n).split('e')
     return (base.split('.')[1]?.length ?? 0) - Number(exponent)
   }
-  const places = Math.max(2, decimals(spec.factor), decimals(spec.offset))
+  const places = Math.max(0, decimals(spec.factor), decimals(spec.offset))
   return places <= 100 ? value.toFixed(places) : String(value)
 }
 
@@ -297,8 +324,40 @@ export function findLegendItem(legend: Legend | null, px: PixelHit): LegendItem 
   return legend.items.find((it) => it.r === px.r && it.g === px.g && it.b === px.b) ?? null
 }
 
-function esc(s: string): string {
+export function esc(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string)
+}
+
+function sourceLink(url: string | undefined, label: string): string {
+  if (!url || !/^https?:\/\//i.test(url)) return ''
+  return ` <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+}
+
+function unitLabel(info: NonNullable<TileJson['indicator']>): string {
+  return info.unit ? `（${info.unit}${info.unit_status === 'inferred' ? '・推定' : ''}）` : ''
+}
+
+export function indicatorMarkup(def: DatasetDef): string {
+  const info = def.tilejson.indicator
+  if (!info) return ''
+  const label = esc(`${info.hazard}・${info.name}${unitLabel(info)}`)
+  const time = info.time_reference ? `<br>${esc(info.time_reference)}` : ''
+  return `<div class="lg-note">${label}${sourceLink(info.source, '出典')}${time}</div>`
+}
+
+/** レイヤーの原図に記載された降雨を示す。 */
+export function forcingMarkup(def: DatasetDef): string {
+  const rain = def.tilejson.forcing
+  if (!rain) return ''
+  const area = rain.area_km2 == null ? '面積の記載なし' : `${rain.area_km2} km²`
+  const extra = rain.rainfall_1h_mm == null ? '' : `・1時間 ${rain.rainfall_1h_mm} mm`
+  const amounts = `${rain.duration_hr}時間 ${rain.rainfall_mm} mm${extra}`
+  const source = sourceLink(rain.source, '公表図')
+  return (
+    '<div class="lg-forcing">' +
+    `<div>前提降雨（${esc(rain.scenario)}）${source}</div>` +
+    `<strong>${esc(amounts)}</strong><br>${esc(rain.region)}・${esc(area)}</div>`
+  )
 }
 
 /** クリック時のポップアップ HTML。 */
@@ -311,12 +370,13 @@ export function popupHtml(def: DatasetDef, px: PixelHit | null): string {
   }
 
   const dp = datapngOf(def)
+  const info = def.tilejson.indicator
   const rows: string[] = []
   const rgba = `(${px.r}, ${px.g}, ${px.b}, ${px.a})`
 
   if (px.a === 0) {
     // 仕様: 完全に透明なピクセルは無効値
-    const meaning = dp.value_kind === 'rank' ? '浸水なし・範囲外' : '範囲外'
+    const meaning = info ? '値なし・範囲外' : dp.value_kind === 'rank' ? '浸水なし・範囲外' : '範囲外'
     const how = px.missing
       ? 'タイル無し（完全透明なタイルは出力されない）'
       : `不透明度 0 / RGBA ${rgba}`
@@ -332,7 +392,8 @@ export function popupHtml(def: DatasetDef, px: PixelHit | null): string {
   let title = ''
   if (dp.tile_type === 'numeric' && dp.numeric) {
     const v = decodeNumeric(px, dp.numeric)
-    title = `${formatNumeric(v, dp.numeric)} ${dp.numeric.unit}`
+    title = [formatNumeric(v, dp.numeric), dp.numeric.unit].filter(Boolean).join(' ')
+    if (info?.unit_status === 'inferred') title += '（単位は推定）'
     rows.push(`<dt>値</dt><dd><b>${esc(title)}</b></dd>`)
     rows.push(`<dt>復号</dt><dd>f=${dp.numeric.factor} / o=${dp.numeric.offset}</dd>`)
   } else {
@@ -344,11 +405,19 @@ export function popupHtml(def: DatasetDef, px: PixelHit | null): string {
         hit ? '' : ' <span class="pp-warn">（仕様違反）</span>'
       }</dd>`,
     )
-    if (hit?.rank !== undefined) rows.push(`<dt>ランク</dt><dd>${hit.rank}</dd>`)
+    if (hit?.rank !== undefined) {
+      const key = info && info.representation !== 'quantity' ? '元コード' : 'ランク'
+      rows.push(`<dt>${key}</dt><dd>${hit.rank}</dd>`)
+    }
     if (hit?.description) rows.push(`<dt>目安</dt><dd>${esc(hit.description)}</dd>`)
     rows.push(`<dt>ピクセル値</dt><dd><code>${pv}</code></dd>`)
   }
 
+  if (info) {
+    const unit = dp.tile_type === 'palette' ? unitLabel(info) : ''
+    rows.push(`<dt>指標</dt><dd>${esc(info.name + unit)}</dd>`)
+    if (info.time_reference) rows.push(`<dt>基準</dt><dd>${esc(info.time_reference)}</dd>`)
+  }
   rows.push(`<dt>RGBA</dt><dd>${rgba}</dd>`)
   rows.push(`<dt>タイル</dt><dd>ZL${px.z} / ${px.x},${px.y} / 画素 ${px.i},${px.j}</dd>`)
   return head + `<dl class="pp-dl">${rows.join('')}</dl>`

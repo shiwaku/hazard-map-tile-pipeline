@@ -1,0 +1,14 @@
+{
+  "id": "ksj-hazard-area",
+  "title": "家屋倒壊等氾濫想定区域の危険区域区分",
+  "kind": "category",
+  "nodata_rank": -1,
+  "source": [
+    "国土数値情報 危険区域区分コード https://nlftp.mlit.go.jp/ksj/gml/codelist/hazardous_area_classification_code.xlsx",
+    "色は検証用の独自配色"
+  ],
+  "ranks": [
+    {"rank": 1, "title": "氾濫流", "rgb": [118, 65, 152]},
+    {"rank": 2, "title": "河岸浸食", "rgb": [197, 89, 16]}
+  ]
+}

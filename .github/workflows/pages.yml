@@ -65,6 +65,12 @@ jobs:
           assert gdal.VersionInfo("RELEASE_NAME") == os.environ["GDAL_VERSION"]
           PY
 
+      - name: 地域別降雨表と公表値の扱いを検査する
+        run: python3 tests/test_design_rainfall.py -v
+
+      - name: 指標・凡例・欠損・領域重複を検査する
+        run: python3 tests/test_indicators.py -v
+
       - name: 投影格子と出力画素の位置を検査する
         run: python3 tests/test_projected_grid.py -v
 
@@ -107,6 +113,14 @@ jobs:
       - name: 仕様適合を検証する
         run: |
           for d in $DATASETS; do python3 tools/validate_tiles.py "output/$d/tiles"; done
+
+      - name: 数値と区分の透明範囲・区分を全ズームで比較する
+        run: |
+          for id in nagoya-depth nagoya-duration; do
+            python3 tools/compare_tile_pairs.py "output/$id-numeric/tiles" "output/$id-palette/tiles" --strict
+          done
+          # 犀川は 1 cm 刻みへの丸めで区分差が生じる。透明範囲の差はエラーにする。
+          python3 tools/compare_tile_pairs.py output/ishikawa-saigawa-numeric/tiles output/ishikawa-saigawa-palette/tiles
 
       # build は tsc --noEmit も走らせるので、型エラーもここで止まる
       - name: ビューワをビルドする

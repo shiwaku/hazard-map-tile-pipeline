@@ -15,7 +15,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import rankdef  # noqa: E402
+import rankdef
 
 
 def build_tilejson(inputs, tile_url, tile_format, attribution=None, name=None,
@@ -46,8 +46,9 @@ def build_tilejson(inputs, tile_url, tile_format, attribution=None, name=None,
         "mesh": d["mesh_label"],
         "spec": "https://gsj-seamless.jp/labs/datapng/gridpngtileSpec.html",
     }
-    if d.get("mesh_side_m"):
-        ext["mesh_side_m"] = d["mesh_side_m"]
+    source_size = d.get("source_mesh_side_m", d.get("mesh_side_m"))
+    if source_size and d.get("representation") != "category":
+        ext["mesh_side_m"] = source_size
     if numeric:
         # 数値PNGタイル: v = factor * (2^16 r' + 2^8 g + b) + offset
         ext["numeric"] = {
@@ -63,6 +64,12 @@ def build_tilejson(inputs, tile_url, tile_format, attribution=None, name=None,
             ext["numeric"]["value_max"] = numeric["value_max"]
     if legend_url:
         ext["legend"] = legend_url
+    if inputs.get("indicator"):
+        tj["indicator"] = inputs["indicator"]
+        if numeric and numeric.get("unit", "") != inputs["indicator"].get("unit", ""):
+            raise ValueError("数値の単位が入力検査時と異なります。Step 1 から再実行してください")
+    if inputs.get("forcing"):
+        tj["forcing"] = inputs["forcing"]
     tj["datapng"] = ext
     return tj
 
@@ -108,9 +115,14 @@ def main(argv=None):
         if not a.rankdef:
             raise SystemExit("パレットPNGには --rankdef が必要")
         rd = rankdef.load(a.rankdef)
+        legend = rd.legend_json()
+        if inputs.get("indicator"):
+            if rd.unit != inputs["indicator"].get("unit", ""):
+                raise SystemExit("凡例の単位が入力検査時と異なります。Step 1 から再実行してください")
+            legend["indicator"] = inputs["indicator"]
         legend_path = os.path.join(a.outdir, "legend.json")
         with open(legend_path, "w", encoding="utf-8") as f:
-            json.dump(rd.legend_json(), f, ensure_ascii=False, indent=2)
+            json.dump(legend, f, ensure_ascii=False, indent=2)
             f.write("\n")
         legend_url = a.legend_url or "legend.json"
         print(f"legend.json: {legend_path}")

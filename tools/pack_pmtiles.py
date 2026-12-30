@@ -1,19 +1,18 @@
 """XYZのPNGを可逆WebPに変換し、レイヤー別のPMTilesと配信用の一覧を作る。"""
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
-from io import BytesIO
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from make_dataset_index import scan
 from PIL import Image, features
 from pmtiles.reader import Reader, all_tiles
 from pmtiles.tile import Compression, TileType, zxy_to_tileid
 from pmtiles.writer import write
-
-from make_dataset_index import scan
 
 
 def tile_paths(folder):
@@ -52,6 +51,12 @@ def archive_metadata(folder):
     if dp["tile_type"] == "palette":
         dp.pop("legend", None)
         meta["legend"] = json.loads((folder / "legend.json").read_text(encoding="utf-8"))
+    # 別の指標の凡例や古い数値設定を、正しいタイルと組み合わせて配信しない。
+    if info := meta.get("indicator"):
+        spec = meta["legend"] if dp["tile_type"] == "palette" else dp["numeric"]
+        if (not isinstance(spec, dict) or spec.get("indicator", info) != info
+                or spec.get("unit", "") != info.get("unit", "")):
+            raise ValueError(f"指標または単位がTileJSONと一致しません。Step 5 を確認してください: {folder}")
     return meta
 
 

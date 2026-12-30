@@ -16,6 +16,18 @@
 
 名古屋市の継続時間は配布属性に単位の明記がないため、[市の公式図と照合して分と推定](docs/validation.md#単位と公開範囲)しています。
 宇治川の元データは区分コードのみで、実際の深さや時間は復元できません。
+犀川の数値は1 cm刻みに丸めています。境界付近では[元の値で決めた区分と異なる](docs/validation.md#数値と区分の全ズーム比較)ことがあります。
+
+## 浸水深と前提降雨を一緒に確認する
+
+同じ「想定最大規模」でも、河川ごとに雨量と降雨継続時間が異なります。浸水深を比べるときは、レイヤーの凡例にある「前提降雨」と公表図を確認してください。
+
+| 対象 | 公表図に記載された降雨 |
+|---|---|
+| [宇治川](https://www.pref.kochi.lg.jp/doc/2019102100196/file_contents/uji01_max.pdf) | 1時間163 mm、24時間1,176 mm |
+| [犀川](https://www.pref.ishikawa.lg.jp/kasen/sinsui-m/documents/0101_sai_l2_kuiki.pdf) | 2日間（48時間）860 mm |
+
+降雨の対象面積はどちらの図にも記載がありません。名古屋市の洪水レイヤーには市全域を代表する一つの雨量を設定していません。[前提降雨の設定と検算](docs/usage.md#前提降雨を記録する)も参照してください。
 
 ## 準備
 
@@ -72,5 +84,7 @@ Node.js 22 と npm を用意し、初回とビューワの変更時に1行目を
 ./scripts/run_pipeline.sh config/sample.conf
 ./scripts/serve.sh
 ```
+
+津波の浸水開始時間、震度、河岸浸食については、[指標の選び方とローカル検証](docs/hazard-indicators.md)を参照してください。
 
 [設定と操作](docs/usage.md)　[設計と配信](docs/design.md)　[検証結果](docs/validation.md)　[データの出典と利用条件](data/README.md)　[ライセンス](LICENSE)

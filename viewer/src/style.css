@@ -339,6 +339,30 @@ body {
   padding: 2px 8px 6px 44px;
 }
 
+.lg-forcing {
+  margin: 2px 0 5px;
+  padding: 6px 8px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 5px 5px 0;
+  background: var(--hover);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.lg-forcing strong {
+  color: var(--ink);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lg-note a,
+.lg-forcing a {
+  color: inherit;
+  text-underline-offset: 2px;
+}
+
 .layer-legend[hidden] {
   display: none;
 }
@@ -581,6 +605,7 @@ body {
 .pp-dl dd {
   margin: 0;
   text-align: right;
+  text-wrap: balance;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
