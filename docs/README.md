@@ -8,4 +8,5 @@
 | 津波・震度・河岸浸食を検証する | [災害別の指標と受入条件](hazard-indicators.md) |
 | 入力データの配布元と利用条件を確認する | [データの出典](../data/README.md) |
 | 処理の仕組みやタイルの仕様を調べる | [設計と実装](design.md) |
+| ビューワの公開、PMTilesの更新、以前の版への復旧 | [公開デモの更新](deployment.md) |
 | 名古屋市の照合結果を確認する、テストを実行する | [検証結果とテスト手順](validation.md)　[従来の洪水検証のWord版](validation.docx?raw=true) |

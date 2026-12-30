@@ -24,10 +24,9 @@
   公開データを根拠として一般論の形で記述する。
 - `data/` と `output/` は `.gitignore` 済み。案件ごとの設定 `config/*.conf` も
   コミット対象外（`config/*.conf.example` のみ管理）。
-- **`config/*.conf.example` に足した構成は GitHub Pages で全世界に公開される。**
-  CI（`.github/workflows/pages.yml`）が `DATASETS` に並べた構成をパイプラインに通し、
-  生成タイルを Pages にデプロイするため。案件データを example に書かないこと。
-  公開したくない構成は `DATASETS` に入れない。
+- **GitHub ReleasesとPagesに載せるのは公開を確認したデータのみ。**
+  `config/pages-tiles.json` に公開対象、タグ、SHA-256を記録する。
+  ローカル検証用のレイヤーや案件データは含めない。[公開手順](docs/deployment.md)を参照。
 
 ## 構成
 
@@ -38,7 +37,9 @@
 | `scripts/run_pipeline.sh` | Step 1〜5 の一括実行（`--from N` / `--to N`） |
 | `scripts/serve.sh` | ローカルプレビュー（`viewer/index.html` を配信） |
 | `scripts/build_site.sh` | 公開用サイトの組み立て（`_site/`）。タイルとビューワだけを集める |
-| `.github/workflows/pages.yml` | 同梱サンプルを通して GitHub Pages に公開する CI |
+| `.github/workflows/pages.yml` | ビューワのテスト、Releaseの照合とPagesへの公開 |
+| `.github/workflows/pipeline.yml` | 変換処理の回帰テスト（実データの取得・生成はローカルのみ） |
+| `tools/pages_tiles.py` | 公開対象の準備、固定した版の取得と照合 |
 | `scripts/lib/common.sh` | 設定ロード・既定値・ログ・依存チェック・入力列挙 |
 | `tools/inspect_inputs.py` | 入力検査・`auto` 値の解決（stdlib + `osgeo`） |
 | `tools/rankdef.py` | ランク定義 → カラーマップ / 凡例JSON / 分類SQL（stdlib のみ） |

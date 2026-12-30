@@ -1,0 +1,14 @@
+{
+  "tag": "tiles-2026-12-30.1",
+  "datasets_sha256": "30ae88aa539e6177c66e108575754702b395df39806c284b4f4011e43c31f9a2",
+  "layers": {
+    "ishikawa-saigawa-numeric": "d0bf99c2e134e17c1cc5d67a32a89700467a04607da33b80f50415116f6ac330",
+    "ishikawa-saigawa-palette": "fb1691d710cc236ac3d956aad85521161c85172b6dc33a7843c0ddd978202874",
+    "ksj-duration-ujigawa": "0320557b707eb490d1557a6ff0ef88cc753100ebeb263690e083123dc1366b93",
+    "ksj-flood-ujigawa": "322132c5d49fcf5a631b60a97547f05c95280f66027cd5511ab7c30a905dbce9",
+    "nagoya-depth-numeric": "0443fa7b98e7cad6dc7e84d027b69413369a4a94fb753561585e3011a637aeaa",
+    "nagoya-depth-palette": "c75cad183bfcf618563f7b2b875a9c67920536382f033a8d7c17c9746d1f7c27",
+    "nagoya-duration-numeric": "8c4e8e2d98ecc76107964363fac1e3943acb65b7ffce82df901a7e90f3cdb4bd",
+    "nagoya-duration-palette": "92a14c985b829879e154f2fa582fc03940169d441ec046fade214fb706ca0d94"
+  }
+}

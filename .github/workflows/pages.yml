@@ -1,81 +1,44 @@
-# 同梱サンプル（すべて公開データ）で Step 0〜5 を通し、生成したタイルとビューワを
-# GitHub Pages に公開する。
-#
-# output/ はテストデータなのでリポジトリには持たず、毎回ここで作り直す。
-# つまりこのワークフローはデモの公開と、パイプラインの end-to-end 確認を兼ねている。
-# 外部サイト（国土数値情報・石川県・名古屋市）からのダウンロードに依存するので、
-# 配信元の URL が変わればここで落ちる。落ちた場合はデプロイされないだけで、
-# 前回公開分はそのまま残る。
-
 name: Pages
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+    paths:
+      - 'viewer/**'
+      - '!viewer/**/*.md'
+      - 'tests/viewer.test.mjs'
+      - 'tests/test_pages_tiles.py'
+      - 'config/pages-tiles.json'
+      - 'tools/pages_tiles.py'
+      - '.github/workflows/pages.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'viewer/**'
+      - '!viewer/**/*.md'
+      - 'config/pages-tiles.json'
+      - 'tools/pages_tiles.py'
+      - '.github/workflows/pages.yml'
   workflow_dispatch:
 
-# PR のビルドは読み取りのみ。デプロイ権限は deploy ジョブだけに付ける。
 permissions:
   contents: read
 
-# 公開は 1 本ずつ。走行中のデプロイは中断しない（途中で止めると公開物が壊れる）。
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('test-{0}', github.event.number) || 'pages' }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    env:
-      GDAL_VERSION: '3.13.4'
-      # 公開する同梱サンプル。config/*.conf.example をそのまま使う。
-      # sample.conf.example は雛形（DATASET_ID が空）なので含めない。
-      DATASETS: >-
-        ksj-flood-ujigawa
-        ksj-duration-ujigawa
-        ishikawa-saigawa-numeric
-        ishikawa-saigawa-palette
-        nagoya-depth-numeric
-        nagoya-depth-palette
-        nagoya-duration-numeric
-        nagoya-duration-palette
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      # タイル生成時の位置とリサンプリングを検証した GDAL にそろえる。
-      - name: GDAL の CLI と Python バインディングを同じ環境に入れる
-        run: |
-          prefix="$RUNNER_TEMP/hazard-gdal"
-          "$CONDA/bin/conda" create -y --prefix "$prefix" --override-channels -c conda-forge \
-            python=3.12 "gdal=$GDAL_VERSION" "libgdal-core=$GDAL_VERSION" numpy pillow pip
-          "$prefix/bin/python" -m pip install pmtiles==3.8.1
-          echo "$prefix/bin" >> "$GITHUB_PATH"
-          echo "PROJ_DATA=$prefix/share/proj" >> "$GITHUB_ENV"
-          echo "GDAL_DATA=$prefix/share/gdal" >> "$GITHUB_ENV"
-
-      - name: バージョンを確認する
-        run: |
-          gdal --version | grep -F "GDAL $GDAL_VERSION "
-          python3 - <<'PY'
-          import os, numpy, PIL
-          from osgeo import gdal
-          print(f'osgeo {gdal.__version__} / numpy {numpy.__version__} / Pillow {PIL.__version__}')
-          assert gdal.VersionInfo("RELEASE_NAME") == os.environ["GDAL_VERSION"]
-          PY
-
-      - name: 地域別降雨表と公表値の扱いを検査する
-        run: python3 tests/test_design_rainfall.py -v
-
-      - name: 指標・凡例・欠損・領域重複を検査する
-        run: python3 tests/test_indicators.py -v
-
-      - name: 投影格子と出力画素の位置を検査する
-        run: python3 tests/test_projected_grid.py -v
-
-      - name: 可逆WebPの画素・座標・凡例・復号係数を検査する
-        run: python3 tests/test_pmtiles.py -v
+      - name: 公開ファイルの設定と検査処理をテストする
+        run: python3 tests/test_pages_tiles.py -v
 
       - uses: actions/setup-node@v7
         with:
@@ -90,53 +53,25 @@ jobs:
       - name: 地点照会と表示精度を検査する
         run: node --experimental-strip-types --test tests/viewer.test.mjs
 
-      # config/*.conf は .gitignore 済み（案件ごとの設定を持ち込まないため）。
-      # 同梱サンプルは *.conf.example がそのまま通るので、コピーして使う。
-      - name: 設定を用意する
-        run: |
-          for d in $DATASETS; do cp "config/$d.conf.example" "config/$d.conf"; done
-
-      # 同じ ZIP は data/_zip/ から再利用する。
-      - name: サンプルデータを取得する
-        run: |
-          for d in $DATASETS; do ./scripts/00_fetch_data.sh "config/$d.conf"; done
-
-      - name: パイプラインを通す
-        run: |
-          for d in $DATASETS; do
-            ./scripts/run_pipeline.sh "config/$d.conf"
-            # 名古屋市の浸水深では1形式で約3.5 GB。次の変換前に中間生成物を解放する。
-            rm -rf -- "output/$d/work"
-          done
-
-      # 仕様違反は目視では気づけない（下位ZLの中間色など）。落ちたら公開しない。
-      - name: 仕様適合を検証する
-        run: |
-          for d in $DATASETS; do python3 tools/validate_tiles.py "output/$d/tiles"; done
-
-      - name: 数値と区分の透明範囲・区分を全ズームで比較する
-        run: |
-          for id in nagoya-depth nagoya-duration; do
-            python3 tools/compare_tile_pairs.py "output/$id-numeric/tiles" "output/$id-palette/tiles" --strict
-          done
-          # 犀川は 1 cm 刻みへの丸めで区分差が生じる。透明範囲の差はエラーにする。
-          python3 tools/compare_tile_pairs.py output/ishikawa-saigawa-numeric/tiles output/ishikawa-saigawa-palette/tiles
-
-      # build は tsc --noEmit も走らせるので、型エラーもここで止まる
       - name: ビューワをビルドする
         working-directory: viewer
         run: npm run build
 
-      - name: 可逆WebPのPMTilesを作り、全画素を元PNGと照合してサイトを組み立てる
-        run: ./scripts/build_site.sh _site
+      # PR はここまで。公開時だけ固定した版のデータを加え、同じオリジンから配信する。
+      - name: GitHub Releases から検証済みのデータを取得し、SHA-256 と一覧を照合する
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 tools/pages_tiles.py install viewer/dist
 
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request'
         with:
-          path: _site
+          path: viewer/dist
 
   deploy:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     permissions:
       pages: write
       id-token: write

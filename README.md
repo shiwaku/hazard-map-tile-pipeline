@@ -64,7 +64,8 @@ Node.js 22 と npm を用意し、初回とビューワの変更時に1行目を
 `serve.sh` は `output/` の各レイヤーを `_site/<DATASET_ID>.pmtiles` にまとめ、全タイルの座標と画素値を元のPNGと照合してからサーバーを起動します。
 [ローカル地図](http://127.0.0.1:8080/)でレイヤーを選び、「この範囲へ」を押して地図をクリックしてください。
 
-[公開デモ](https://shiwaku.github.io/hazard-map-tile-pipeline/)では、[GitHub Actions](.github/workflows/pages.yml) が8レイヤーを再生成し、ビューワ、[データセット一覧](https://shiwaku.github.io/hazard-map-tile-pipeline/datasets.json)、PMTilesをGitHub Pagesで配信します。
+[公開デモ](https://shiwaku.github.io/hazard-map-tile-pipeline/)の8レイヤーは、データ更新時に手元で生成・検証し、[GitHub Releases](https://github.com/shiwaku/hazard-map-tile-pipeline/releases)に保管します。
+ビューワの更新時は[指定した版](config/pages-tiles.json)の[データセット一覧](https://shiwaku.github.io/hazard-map-tile-pipeline/datasets.json)とPMTilesを再利用します。READMEだけの変更ではデプロイしません。[公開デモの更新手順](docs/deployment.md)を参照してください。
 元データ、PNGタイル、PMTilesはGitの管理対象外です。別のサーバーで配信する場合は[HTTP Rangeに対応した環境](docs/design.md#開発と公開)を使ってください。
 
 ## 手元のデータを変換する

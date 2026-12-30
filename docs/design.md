@@ -177,20 +177,22 @@ MapLibre GL JS でレイヤーを表示し、クリック時には該当する�
 `inspect/` と `work/` は含まない。公開前に収録するデータセットと出典を確認する。
 Vite の `base: './'` とタイルの相対URLによりサブパスでも表示できる。
 
-[GitHub Actions](../.github/workflows/pages.yml) は、PRで回帰テスト、サンプルの取得と変換、仕様検査、サイトのビルドを実行する。
-`main` への push 時は成功した成果物を [GitHub Pages](https://shiwaku.github.io/hazard-map-tile-pipeline/) に公開する。
-配信元からZIPを取得できない場合や検査に失敗した場合は、前回の公開物が残る。
+[公開デモの更新](deployment.md)では、実データの変換と全画素照合をデータ更新時に手元で行う。
+PRでは変更箇所に応じてビューワのビルドや回帰テストを行う。公開に関係する変更が `main` に入ると、
+[GitHub Actions](../.github/workflows/pages.yml) が指定した版のPMTilesと一覧をGitHub Releasesから取得し、SHA-256を照合してビューワと一緒に [GitHub Pages](https://shiwaku.github.io/hazard-map-tile-pipeline/) に公開する。
 
 ## ディレクトリ構成
 
 ```
 .
 ├── .github/workflows/
-│   └── pages.yml             … 同梱サンプルを通して GitHub Pages に公開する CI
+│   ├── pages.yml             … ビューワのテストと固定版のタイルを使った公開
+│   └── pipeline.yml          … 変換処理の回帰テスト
 ├── docs/                     … 設定例・設計・検証記録・テスト手順
 ├── colors/                   … ランク定義（値・しきい値・配色・出典）
 ├── config/
 │   ├── sample.conf.example                 … 設定テンプレート
+│   ├── pages-tiles.json                    … 公開データのタグ、対象とSHA-256
 │   ├── ksj-flood-ujigawa.conf.example      … ランク → パレットPNG
 │   ├── ksj-duration-ujigawa.conf.example   … 同じ河川の浸水継続時間
 │   ├── ishikawa-saigawa-numeric.conf.example… 実数値 → 数値PNG
@@ -214,6 +216,7 @@ Vite の `base: './'` とタイルの相対URLによりサブパスでも表示�
 │   ├── make_metadata.py   … tiles.json / legend.json
 │   ├── validate_tiles.py  … 生成タイルの仕様適合検証
 │   ├── pack_pmtiles.py    … 可逆WebPのPMTiles作成と全画素照合
+│   ├── pages_tiles.py     … 公開するPMTilesの選択、取得と照合
 │   ├── make_dataset_index.py … output/ を走査して datasets.json を作る
 │   └── fetch_data.py      … ZIP の取得と CP932 ファイル名の展開
 └── viewer/                … MapLibre ビューワ（Vite + TypeScript）
