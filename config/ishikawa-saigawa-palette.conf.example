@@ -9,6 +9,7 @@
 # 「1.0〜3.0m未満」までしか戻らない。用途で選ぶ。
 
 DATASET_ID="ishikawa-saigawa-palette"
+DATASET_NAME="石川県 犀川 浸水深（区分）"
 SRC_DIR="data/ishikawa-saigawa"
 
 SRC_SRS="auto"
@@ -22,6 +23,20 @@ RANK_DEF="colors/water-depth-8rank.json"
 
 MIN_ZOOM=9
 MAX_ZOOM="auto"                     # → 18
+
+# 石川県の公表図にある「犀川流域の2日間」を48時間に換算。
+FORCING_SCENARIO="想定最大規模"
+FORCING_REGION="⑥北陸"
+FORCING_DURATION_HR=48
+FORCING_AREA_KM2="unknown"
+FORCING_RAINFALL_MM=860
+FORCING_SOURCE="https://www.pref.ishikawa.lg.jp/kasen/sinsui-m/documents/0101_sai_l2_kuiki.pdf"
+
+HAZARD_TYPE="洪水"
+INDICATOR_NAME="浸水深"
+UNIT_STATUS="documented"
+INDICATOR_SOURCE="https://www.pref.ishikawa.lg.jp/kasen/sinsui-m/documents/0101_sai_l2_kuiki.pdf"
+SCENARIO="想定最大規模"
 
 DESCRIPTION="洪水浸水想定区域（想定最大規模）犀川 — 実数値を8ランクに分類したパレットPNGタイル"
 ATTRIBUTION="石川県 洪水浸水想定区域図オープンデータ（犀川・想定最大規模）"

@@ -31,11 +31,19 @@
 | `DATASET_ID` | 出力先 `output/<id>/` の名前。同じ名前で再実行すると既定ではタイルを作り直す |
 | `DATASET_NAME` | ビューワでの表示名。省略時は `DATASET_ID` を表示 |
 | `VALUE_FIELD` | 読み取る属性名。複数の数値列があるときは明示する |
-| `VALUE_KIND` | 区分コードなら `rank`、時間を含む実数値なら `depth`。小さな整数の実測値は `depth` を明示する |
-| `TILE_TYPE` | `auto` では `rank` が `palette`、`depth` が `numeric`。実数値を色分けする場合は `palette` |
+| `VALUE_KIND` | 量は `quantity`（従来の `depth` と同じ）、順序のあるコードは `rank`、順序のない区分は `category`。整数の時間も `quantity` を明示する |
+| `TILE_TYPE` | `auto` ではコードが `palette`、量が `numeric`。しきい値で量を色分けする場合は `palette` |
 | `RANK_DEF` | [凡例のJSON](../colors/)。コードの意味と、実数値のしきい値の単位を原本に合わせる |
 | `NUM_UNIT` / `NUM_FACTOR` / `NUM_OFFSET` | 数値PNGの単位、刻み幅、オフセット。単位の表記を変えても数値は換算されない |
 | `ATTRIBUTION` | 配信時に示すデータの出典。生成した `tiles.json` に記録される |
+
+### 災害種別と指標を指定する
+
+`HAZARD_TYPE` に災害種別、`INDICATOR_NAME` に指標名を指定します。新たに設けた `category` ではこの2項目が必須です。任意で `DATA_VERSION`、`SCENARIO`、`INDICATOR_SOURCE`（根拠のURL）、`TIME_REFERENCE`（時間の起点・条件）も指定できます。
+
+単位は数値なら `NUM_UNIT`、区分なら凡例の `unit` から取得します。単位なしの数値には `NUM_UNIT=""` を指定します。資料に明記された単位は `UNIT_STATUS=documented`、推定した単位は `UNIT_STATUS=inferred` とし、推定の根拠を `DESCRIPTION` に記載します。
+
+設定した情報は検査レポートと、TileJSON・区分の凡例・PMTilesの `indicator` に入ります。量、階級、区域の区別には `indicator.representation` を使います。既存の読み手に合わせて `datapng.value_kind` は `depth` または `rank` のままです。[津波・震度・河岸浸食の設定と検証結果](hazard-indicators.md)も参照してください。
 
 ### 名古屋市の浸水継続時間を数値PNGにする
 
@@ -51,6 +59,26 @@ conf=config/nagoya-duration-numeric.conf.example
 浸水深と継続時間はどちらも属性名が `max_dur` です。設定例では入力フォルダを指標ごとに分け、同じ指標の2形式で元データを共有します。
 [名古屋市の継続時間の凡例](../colors/nagoya-duration.json)は分単位で、12時間の境界には720を指定しています。浸水深・継続時間とも区分は市の公式図に合わせ、配色は独自に設定しています。
 
+## 前提降雨を記録する
+
+対象河川の公表図から降雨継続時間と雨量を転記します。浸水継続時間は水が引くまでの計算結果で、降雨継続時間とは異なります。宇治川の[想定最大規模の図](https://www.pref.kochi.lg.jp/doc/2019102100196/file_contents/uji01_max.pdf)の場合は次の設定です。
+
+```bash
+FORCING_SCENARIO="想定最大規模"
+FORCING_REGION="⑬四国南部"
+FORCING_DURATION_HR=24
+FORCING_AREA_KM2="unknown"
+FORCING_RAINFALL_MM=1176
+FORCING_RAINFALL_1H_MM=163
+FORCING_SOURCE="https://www.pref.kochi.lg.jp/doc/2019102100196/file_contents/uji01_max.pdf"
+```
+
+- 全項目が空なら従来どおりです。設定する場合は、1時間雨量の併記を表す `FORCING_RAINFALL_1H_MM` 以外を指定してください。地域名は[降雨表](../data/reference/design_rainfall.csv)の15地域から選びます。先頭の丸数字は省略できます。
+- `FORCING_AREA_KM2` は降雨の対象面積（km²）です。図に記載がなければ `unknown` と明示します。浸水した面積や地図の表示面積は使いません。
+- Step 1 で[国交省の別添表](https://www.mlit.go.jp/river/shishin_guideline/pdf/shinsuisoutei_honnbun_1507.pdf)と照合します。各時間の面積方向、次に時間方向の順で一次補間し、1 km²未満・1時間未満は表の下限を使います。上限の外には外挿しません。面積不明時は全区分の上限だけと比較します。
+- 宇治川の1時間163 mmは四国南部の表の上限160 mmを超えるため、標準エラーと検査レポートに警告が出ます。処理は続き、公表値をそのまま保持します。
+- TileJSONとPMTilesのメタデータの `forcing` に `scenario`、`region`、`duration_hr`、`area_km2`（不明時は `null`）、`rainfall_mm`、`source`、併記時は `rainfall_1h_mm` が入ります。地域別の表から採用値を自動入力することはありません。観測値と比較する際は対象面積と継続時間をそろえてください。
+
 ## 自動判定を確認する
 
 新しい入力で属性やメッシュの判定を先に見たい場合は、次のコマンドで検査だけを実行します。
@@ -63,7 +91,8 @@ conf=config/nagoya-duration-numeric.conf.example
 `auto` では次の規則を使います。
 
 - **座標系**　`SRC_SRS` は入力に埋め込まれた定義を使います。定義がない場合は配布元の仕様を確認して明示します。
-- **属性**　既知の名前を優先し、該当しなければ候補の中から値が変化する数値列を選びます。0〜32の整数が32種類以下なら区分コードと推定します。
+- **属性**　座標・識別子などを除いた数値列が複数なら、候補を見て `VALUE_FIELD` を指定します。既知のMAXALL形式で浸水深とそのランクが併記されているときは浸水深を優先します。文字列コードは意味を確かめ、一意に対応する数値列に変換してから指定します。
+- **値の種別**　先頭20万件までの標本で0〜32の整数が32種類以下なら区分コードと推定します。属性名と値の種類数だけでは指標の意味は決まりません。全件検査で未定義コード、凡例の範囲外、数値PNGの表現範囲外を検出した場合は処理を止めます。
 - **格子**　`RASTER_GRID=auto` はメートル単位の投影格子の原点と間隔を保ちます。`MESH_SIZE=auto` で判定できない場合は、一辺の長さをメートル単位で指定します。手動指定すると、元の区画と画素が一対一に対応する保証はありません。
 - **ズーム**　最小は9、最大はメッシュに近い解像度のズームに3を足した値で、上限は18です。`MIN_ZOOM` と `MAX_ZOOM` で変更できます。
 

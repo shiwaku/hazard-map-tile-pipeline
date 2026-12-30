@@ -10,6 +10,7 @@
 """
 
 import json
+import math
 import os
 
 
@@ -19,6 +20,7 @@ class RankDef:
         self.id = obj["id"]
         self.title = obj.get("title", self.id)
         self.unit = obj.get("unit", "")
+        self.kind = obj.get("kind", "rank")
         self.nodata_rank = obj.get("nodata_rank", 0)
         self.source = obj.get("source", [])
         self.note = obj.get("note")
@@ -26,6 +28,11 @@ class RankDef:
         self._validate()
 
     def _validate(self):
+        if not self.ranks:
+            raise ValueError(f"{self.id}: ランク定義が空です")
+        for code in [self.nodata_rank, *(r["rank"] for r in self.ranks)]:
+            if type(code) is not int or not -(2**31) <= code < 2**31:
+                raise ValueError(f"{self.id}: コードは32ビット整数で指定してください: {code}")
         seen_rank = set()
         seen_rgb = set()
         for r in self.ranks:
@@ -35,13 +42,33 @@ class RankDef:
                 raise ValueError(f"{self.id}: rank {r['rank']} が nodata_rank と衝突している")
             seen_rank.add(r["rank"])
             rgb = tuple(r["rgb"])
-            if len(rgb) != 3 or any(not (0 <= c <= 255) for c in rgb):
+            if len(rgb) != 3 or any(type(c) is not int or not (0 <= c <= 255) for c in rgb):
                 raise ValueError(f"{self.id}: rank {r['rank']} の rgb が不正: {rgb}")
             # 産総研パレットPNGタイル仕様は「r,g,b の組み合わせがファイル内で一意」を要求する.
             # 色が重複するとピクセル値から凡例項目を一意に引けなくなる.
             if rgb in seen_rgb:
                 raise ValueError(f"{self.id}: rgb {rgb} が複数のランクで使われている")
             seen_rgb.add(rgb)
+        # 値を分類するときも検査時と同じ [min, max) を使う。コードだけの凡例も可。
+        self.intervals = []
+        for item in self.ranks:
+            lo, hi = item.get("min"), item.get("max")
+            if lo is None and hi is None:
+                continue
+            if any(type(x) not in (float, int) or not math.isfinite(x)
+                   for x in (lo, hi) if x is not None):
+                raise ValueError(f"{self.id}: しきい値は有限数が必要です")
+            lo = -math.inf if lo is None else lo
+            hi = math.inf if hi is None else hi
+            if lo >= hi or any(lo < b and hi > a for a, b, _ in self.intervals):
+                raise ValueError(f"{self.id}: しきい値の逆転または重複: {item['rank']}")
+            self.intervals.append((lo, hi, item["rank"]))
+
+    def classify(self, value):
+        for lo, hi, rank in self.intervals:
+            if lo <= value < hi:
+                return rank
+        return None
 
     @property
     def max_rank(self):
@@ -54,14 +81,13 @@ class RankDef:
         重ねられるようにするため.
         """
         # gdaldem は数値エントリが単調非減少で並んでいることを要求する。
-        # `nv` 行は band の NoData 値に展開されるため、ランク値より後ろに置くと
-        # 「単調非減少でない」と怒られる。このパイプラインではラスターの NoData を
-        # 常に nodata_rank（既定 0）にしているので、`nv` は使わず数値行で表す。
+        # 0 が有効コードの凡例もあるため、透明コードも含めてソートする。
         lines = [f"# {self.title} ({self.id})", f"# 生成元: {self.path or self.id}"]
-        lines.append(f"{self.nodata_rank} 0 0 0 0  # 該当なし（透明）")
+        colors = {self.nodata_rank: "0 0 0 0  # 該当なし（透明）"}
         for r in self.ranks:
             r_, g_, b_ = r["rgb"]
-            lines.append(f"{r['rank']} {r_} {g_} {b_} 255  # {r['title']}")
+            colors[r["rank"]] = f"{r_} {g_} {b_} 255  # {r['title']}"
+        lines.extend(f"{code} {color}" for code, color in sorted(colors.items()))
         return "\n".join(lines) + "\n"
 
     def legend_json(self):
@@ -88,6 +114,8 @@ class RankDef:
                 item["max"] = r["max"]
             items.append(item)
         legend = {"title": self.title, "items": items}
+        if self.nodata_rank != 0:
+            legend["nodata_rank"] = self.nodata_rank
         if self.unit:
             legend["unit"] = self.unit
         if self.source:
@@ -110,6 +138,9 @@ class RankDef:
 
         しきい値は定義ファイルの min/max から導出するので、定義を直せば SQL も追従する.
         """
+        if not self.intervals:
+            raise ValueError(f"{self.id}: 実数値の分類には min または max が必要です")
+        field = field.replace('"', '""')
         parts = []
         for r in self.ranks:
             lo, hi = r.get("min"), r.get("max")

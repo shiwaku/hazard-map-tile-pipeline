@@ -1,6 +1,6 @@
 # 検証結果とテスト手順
 
-[Word版をダウンロード](validation.docx?raw=true)　[回帰テスト](#回帰テスト)　[生成タイルの検査](#生成タイルの検査)
+[従来の洪水検証のWord版](validation.docx?raw=true)　[回帰テスト](#回帰テスト)　[生成タイルの検査](#生成タイルの検査)
 
 ## 名古屋市での検証
 
@@ -56,7 +56,7 @@ GDAL 3.13.4、`RASTER_GRID=auto`、`MESH_SIZE=auto` で確認した。
 
 ## 宇治川・犀川の検証結果
 
-宇治川と犀川の[4構成](usage.md#設定例を選ぶ)で生成したPNG計8,477枚とTileJSONは修正前後で一致した。
+[投影格子の修正時](https://github.com/shiwaku/hazard-map-tile-pipeline/pull/10)に、宇治川と犀川の[4構成](usage.md#設定例を選ぶ)で生成したPNG計8,477枚とTileJSONが修正前後で一致した。今回の変更ではTileJSONに指標と前提降雨を追加した。
 [配布元と利用条件](../data/README.md)も参照。
 
 | 設定名 | 入力属性 | メッシュ | 最大ズーム | PNG枚数 | 検査結果 |
@@ -76,6 +76,31 @@ GDAL 3.13.4、`RASTER_GRID=auto`、`MESH_SIZE=auto` で確認した。
 平均値を使うと351色のうち347色、163,963画素が凡例外となった。ズーム9〜18の全段で発生し、最大ズームだけで81,781画素に達した。
 現行版では `near` または `nearest` を指定する。[格子とズームの設計](design.md#格子とズーム)を参照。
 
+## 数値と区分の全ズーム比較
+
+GDAL 3.13.4 で同じ原本から両形式を生成した。数値PNGを復号して凡例のしきい値で再分類し、原値から作ったパレットPNGと照合した。透明度の差は全画素で、区分の差は両方が不透明な画素で集計している。同一の地物が複数のズームと画素に現れるため、表の画素数は原本の件数とは異なる。
+
+| 指標 | 刻み | 共通の有効画素 | 透明度の差 | 区分の差 |
+|---|---:|---:|---:|---:|
+| 名古屋市の浸水深 | 0.0001 m | 2,219,949,778 | 0 | 0 |
+| 名古屋市の浸水継続時間 | 0.01分（推定） | 53,458,237 | 0 | 0 |
+| 犀川の浸水深 | 0.01 m | 209,940,913 | 0 | 1,297,938 |
+| 犀川の浸水深（検証用） | 0.001 m | 209,940,913 | 0 | 0 |
+
+犀川は原本1,397,147件のうち8,636件が、1 cm刻みの丸めで境界を越える。例えば原値0.499 mは数値PNGでは0.50 mになるが、区分は原値から「0.3〜0.5m未満」に決まる。3組とも正の値から0への丸めは0件だった。区分差はPMTilesへの変換前に既に生じている。既存8構成のPNGは、同じ環境で[変更前](https://github.com/shiwaku/hazard-map-tile-pipeline/commit/116e1c31c30b0c28bd5967401bd1280a214cc5a0)と比較し計90,131枚すべてがバイト単位で一致した。
+
+両形式の生成後、次のように比較する。透明度の差は失敗とする。`--strict` を付けると区分の差も失敗とする。犀川には公開用の刻みを保ちつつ、比較用に[1 mm刻みの別設定](../config/validation/ishikawa-saigawa-mm.conf.example)を用意した。
+
+```bash
+python3 tools/compare_tile_pairs.py output/nagoya-depth-numeric/tiles output/nagoya-depth-palette/tiles --strict
+python3 tools/compare_tile_pairs.py output/nagoya-duration-numeric/tiles output/nagoya-duration-palette/tiles --strict
+python3 tools/compare_tile_pairs.py output/ishikawa-saigawa-numeric/tiles output/ishikawa-saigawa-palette/tiles
+./scripts/run_pipeline.sh config/validation/ishikawa-saigawa-mm.conf.example
+python3 tools/compare_tile_pairs.py output/ishikawa-saigawa-mm/tiles output/ishikawa-saigawa-palette/tiles --strict
+```
+
+[津波・震度・河岸浸食の照合結果](hazard-indicators.md#原典と画素を照合した結果)では、原典の中心・代表点とラスタライズ後の値、最大ズームでの値を比較した。
+
 ## 回帰テスト
 
 [READMEの実行環境](../README.md#準備)に Node.js 22.6 以上を追加する。
@@ -83,12 +108,16 @@ GDAL 3.13.4、`RASTER_GRID=auto`、`MESH_SIZE=auto` で確認した。
 
 ```bash
 (cd viewer && npm ci)
+python3 tests/test_design_rainfall.py -v
+python3 tests/test_indicators.py -v
 python3 tests/test_projected_grid.py -v
 python3 tests/test_pmtiles.py -v
 node --experimental-strip-types --test tests/viewer.test.mjs
 ```
 
-- [投影格子の6件](../tests/test_projected_grid.py)は、5 m・25 mの合成格子で Step 1〜5 を通し、最大ズームの全画素と低ズームの対応を確認する。原点のずれ、座標系の指定、経緯度格子への切替、異なる格子・座標系の混在も対象とする。
+- [前提降雨](../tests/test_design_rainfall.py)は、地域別降雨表の全件、補間と範囲外、面積不明、上限を超えても公表値を維持することを検査する。
+- [指標の検査](../tests/test_indicators.py)は、座標列の除外、複数候補、しきい値の前後、未定義コード、値の範囲と丸め、重複区域、消える区域、空タイルセットと全透明を確認する。
+- [格子と変換のテスト](../tests/test_projected_grid.py)は、5 m・25 mの合成格子で Step 1〜5 を通し、最大ズームの全画素と低ズームの対応を確認する。原点のずれ、座標系の指定、経緯度格子への切替、異なる格子・座標系の混在も対象とする。整数の時間、0と未到達とNULL、透明コードの重なり、元の格子とずれた細かい格子への変換も確認する。
 - [PMTilesの変換テスト](../tests/test_pmtiles.py)は、透明画素を含むRGBA、収録位置、未収録タイル、重複タイル、数値の係数と凡例を確認する。
 - [ビューワのテスト](../tests/viewer.test.mjs)は、表示精度、有効な0と透明画素の区別、URLでのレイヤー選択、XYZとPMTilesの最大ズームでの地点照会を確認する。
 
@@ -100,5 +129,5 @@ node --experimental-strip-types --test tests/viewer.test.mjs
 python3 tools/validate_tiles.py output/ksj-flood-ujigawa/tiles
 ```
 
-[検査ツール](../tools/validate_tiles.py)は全ズームを走査し、半透明画素、パレットPNGの凡例外の色、数値PNGの復号値域を調べる。
+[検査ツール](../tools/validate_tiles.py)は全ズームを走査し、0枚、全透明、半透明画素、パレットPNGの凡例外の色、数値PNGの復号値域を調べる。
 `判定: PASS` はこの検査に合格したことを示す。原本と画素の位置が合うかは、[名古屋市での検証](#名古屋市での検証)のように別途照合する。

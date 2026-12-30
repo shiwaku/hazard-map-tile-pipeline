@@ -5,6 +5,7 @@
 # SRC_DIR を共有し、SRC_PATTERN と RANK_DEF だけを変える。
 
 DATASET_ID="ksj-duration-ujigawa"
+DATASET_NAME="高知県 宇治川 浸水継続時間（区分）"
 SRC_DIR="data/ksj-flood-ujigawa"
 SRC_PATTERN="A31a-30-25_39_8808040069"     # A31a-30-... が浸水継続時間
 
@@ -17,6 +18,22 @@ RANK_DEF="colors/flood-duration-7rank.json"
 
 MIN_ZOOM=9
 MAX_ZOOM="auto"
+
+# 宇治川流域の公表値。1時間の163 mmも原図どおり保持する。
+FORCING_SCENARIO="想定最大規模"
+FORCING_REGION="⑬四国南部"
+FORCING_DURATION_HR=24
+FORCING_AREA_KM2="unknown"
+FORCING_RAINFALL_MM=1176
+FORCING_RAINFALL_1H_MM=163
+FORCING_SOURCE="https://www.pref.kochi.lg.jp/doc/2019102100196/file_contents/uji05_duration.pdf"
+
+HAZARD_TYPE="洪水"
+INDICATOR_NAME="浸水継続時間"
+UNIT_STATUS="documented"
+DATA_VERSION="国土数値情報 2025年度版"
+INDICATOR_SOURCE="https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-A31a-2025.html"
+SCENARIO="想定最大規模"
 
 DESCRIPTION="浸水継続時間（想定最大規模）宇治川 — 継続時間ランクのパレットPNGタイル"
 ATTRIBUTION="国土数値情報 洪水浸水想定区域データ（国土交通省, CC BY 4.0）"

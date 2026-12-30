@@ -2,6 +2,10 @@
 data/*
 !data/.gitkeep
 !data/README.md
+# 変換時の検算に使う国交省の別添表のみを収録する
+!data/reference/
+data/reference/*
+!data/reference/design_rainfall.csv
 
 # 中間・出力（タイル・GeoTIFF・VRT・レポート）
 output/*
@@ -12,8 +16,8 @@ _site/
 *.pmtiles
 
 # 案件ごとの設定（実体はコミットしない。example のみ管理）
-config/*.conf
-!config/*.conf.example
+config/**/*.conf
+!config/**/*.conf.example
 
 # Python
 __pycache__/

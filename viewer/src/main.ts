@@ -7,6 +7,9 @@ import {
   type DatasetDef,
   datapngOf,
   describe,
+  esc,
+  indicatorMarkup,
+  forcingMarkup,
   formatNumeric,
   legendFor,
   loadDatasets,
@@ -222,10 +225,10 @@ function legendMarkup(def: DatasetDef): string {
     const range =
       n.value_min !== undefined && n.value_max !== undefined
         ? `値域 ${formatNumeric(n.value_min, n)} 〜 ${formatNumeric(n.value_max, n)} ${n.unit}`
-        : `単位 ${n.unit}`
+        : n.unit ? `単位 ${n.unit}` : '単位なし'
     return (
       `<div class="lg-note">数値タイル（RGBから値を復元）<br>` +
-      `<code>v = ${n.factor} × (2¹⁶r' + 2⁸g + b) + ${n.offset}</code><br>${range}</div>`
+      `<code>v = ${n.factor} × (2¹⁶r' + 2⁸g + b) + ${n.offset}</code><br>${esc(range)}</div>`
     )
   }
   const items = legendFor(def)
@@ -233,7 +236,7 @@ function legendMarkup(def: DatasetDef): string {
   return items
     .map(
       (it) =>
-        `<span class="lg-row"><span class="lg-sw" style="background:${it.color}"></span>${it.label}</span>`,
+        `<span class="lg-row"><span class="lg-sw" style="background:${it.color}"></span>${esc(it.label)}</span>`,
     )
     .join('')
 }
@@ -304,7 +307,7 @@ function buildToggles(): void {
 
     const legend = document.createElement('div')
     legend.className = 'layer-legend'
-    legend.innerHTML = legendMarkup(def)
+    legend.innerHTML = indicatorMarkup(def) + forcingMarkup(def) + legendMarkup(def)
     legend.hidden = !def.on
 
     // 範囲へ移動（データセットごとに対象地域が違うので必須）

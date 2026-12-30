@@ -16,17 +16,27 @@ SRC_PATTERN=""                      # ファイル名にこの文字列を含む
 SRC_SRS="auto"                      # 例: EPSG:6668 / EPSG:2451
 RASTER_GRID="auto"                  # auto は元の投影格子を保持。従来の経緯度格子は geographic
 VALUE_FIELD="auto"                  # ランクまたは実数値が入っている属性名
-VALUE_KIND="auto"                   # rank | depth（時間を含む実数値） | auto
+VALUE_KIND="auto"                   # rank | category | depth | quantity | auto
 MESH_SIZE="auto"                    # メッシュ1辺のメートル数。例: 5 / 10
+
+# ---- 指標（任意。使用時は HAZARD_TYPE と INDICATOR_NAME を指定） --------------
+# VALUE_KIND=quantity は depth と同じ量的な値。category は順序のない整数コード。
+HAZARD_TYPE=""                      # 例: 洪水、津波、地震
+INDICATOR_NAME=""                   # 例: 浸水継続時間。単位は凡例または NUM_UNIT から取得
+UNIT_STATUS=""                      # documented（公表資料）または inferred（推定）
+TIME_REFERENCE=""                   # 起点・判定条件が分かるときだけ記入
+DATA_VERSION=""                     # 公表資料の版・基準日
+INDICATOR_SOURCE=""                 # 指標の定義・単位の根拠となる公表資料のURL
+SCENARIO=""                         # 想定条件。前提降雨の数値は FORCING_* で指定
 
 # ---- 出力タイル --------------------------------------------------------------
 
 # TILE_TYPE は入力の性質で決まる。
-#   VALUE_KIND=rank  → palette 固定（ランクから実数は復元できないので numeric は選べない）
-#   VALUE_KIND=depth → palette / numeric のどちらでも可。auto の既定は numeric
+#   VALUE_KIND=rank / category → palette 固定（ランクから実数は復元できないので numeric は選べない）
+#   VALUE_KIND=depth / quantity → palette / numeric のどちらでも可。auto の既定は numeric
 TILE_TYPE="auto"
 
-# パレットPNGのときに使うランク定義（配色としきい値）。colors/ を参照。
+# パレットPNGのときに使うランク定義。数値PNGにも同じ単位の比較用凡例を指定できる。
 RANK_DEF=""
 
 # 数値PNGのときの係数とオフセット。v = f * (2^16 r' + 2^8 g + b) + o
@@ -57,6 +67,17 @@ DATASET_NAME=""                     # ビューワの表示名（空欄なら DA
 TILE_URL=""                         # 省略時は ./{z}/{x}/{y}.png
 DESCRIPTION=""
 ATTRIBUTION=""
+
+# ---- 前提降雨（任意。使用する場合は公表図を確認して一式を指定） -------------
+# 地域別降雨表は検算専用。公表図に対象面積の記載がないときは unknown とする。
+# 設定例は config/ksj-flood-ujigawa.conf.example を参照。
+FORCING_SCENARIO=""                 # 想定最大規模 など
+FORCING_REGION=""                   # 例: ⑬四国南部
+FORCING_DURATION_HR=""              # 公表図の降雨継続時間（時間）
+FORCING_AREA_KM2=""                 # 対象面積（km²）または unknown
+FORCING_RAINFALL_MM=""              # その継続時間における雨量（mm）
+FORCING_RAINFALL_1H_MM=""           # 1時間雨量も併記された図のみ（mm）
+FORCING_SOURCE=""                   # 対象河川の公表図のURL
 
 # ---- サンプルデータの取得（Step 0。任意） ------------------------------------
 

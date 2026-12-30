@@ -1,0 +1,18 @@
+# 検証用。I_S の原値を保持する。市の震度階級への丸め規則や座標系は未確定。
+DATASET_ID="nagoya-seismic-intensity"
+DATASET_NAME="名古屋市 想定震度（I_S・検証用）"
+SRC_DIR="data/nagoya-seismic-intensity"
+VALUE_FIELD="I_S"
+VALUE_KIND="quantity"
+TILE_TYPE="numeric"
+NUM_FACTOR=0.001
+NUM_UNIT=""
+MESH_SIZE=50
+HAZARD_TYPE="地震"
+INDICATOR_NAME="想定震度の元属性 I_S"
+DATA_VERSION="令和7年8月時点"
+INDICATOR_SOURCE="https://data.bodik.jp/dataset/231002_0200030000_31"
+SCENARIO="南海トラフで発生する最大クラスの地震"
+DESCRIPTION="配布属性の実数値を単位なしで表示します。公表震度階級との対応・位置は検証中です。"
+ATTRIBUTION="名古屋市 地震ハザードマップ（CC BY 4.0）を加工 https://data.bodik.jp/dataset/231002_0200030000_31"
+FETCH_URL="https://data.bodik.jp/dataset/e3e3e05a-95de-4897-8633-4887595c7562/resource/0d377aba-4b3d-4801-8b7a-8bfc33bcf18c/download/earthquake_hazard_map-seismic_intensity.zip"

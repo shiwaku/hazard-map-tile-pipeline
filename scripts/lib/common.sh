@@ -30,8 +30,15 @@ load_config() {
   SRC_PATTERN=""                # ファイル名の部分一致で絞り込む（省略可）
   SRC_SRS="auto"                # 入力の CRS。auto なら埋め込みから判定
   RASTER_GRID="auto"            # auto はメートル投影格子を保持。geographic は従来の経緯度格子
-  VALUE_FIELD="auto"            # ランク／浸水深が入っている属性名
-  VALUE_KIND="auto"             # rank | depth | auto
+  VALUE_FIELD="auto"            # 区分コードまたは量が入っている属性名
+  VALUE_KIND="auto"             # rank | category | depth (quantity) | auto
+  HAZARD_TYPE=""
+  INDICATOR_NAME=""
+  UNIT_STATUS=""
+  TIME_REFERENCE=""
+  DATA_VERSION=""
+  INDICATOR_SOURCE=""
+  SCENARIO=""
   TILE_TYPE="auto"              # palette | numeric | auto
   RANK_DEF=""                   # colors/*.json（palette のとき必須）
   MESH_SIZE="auto"              # メッシュ1辺のメートル数。auto なら頂点間隔から実測
@@ -51,6 +58,13 @@ load_config() {
   TILE_URL=""                   # tiles.json に書く URL テンプレート
   ATTRIBUTION=""
   DESCRIPTION=""
+  FORCING_SCENARIO=""
+  FORCING_REGION=""
+  FORCING_DURATION_HR=""
+  FORCING_AREA_KM2=""
+  FORCING_RAINFALL_MM=""
+  FORCING_RAINFALL_1H_MM=""
+  FORCING_SOURCE=""
   RESUME="false"
 
   # shellcheck disable=SC1090

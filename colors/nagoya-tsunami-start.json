@@ -1,0 +1,22 @@
+{
+  "id": "nagoya-tsunami-start",
+  "title": "津波の浸水開始時間（浸水深30 cm）",
+  "unit": "min",
+  "kind": "rank",
+  "nodata_rank": -1,
+  "source": [
+    "名古屋市 津波ハザードマップ（令和7年8月時点） https://data.bodik.jp/dataset/231002_0200030000_32",
+    "中村・熱田・中川区の図の区分に基づく独自配色 https://www.city.nagoya.jp/_res/projects/default_project/_page_/001/036/301/a1hm-tsunami03nakamura-atsuta-nakagawa.pdf"
+  ],
+  "ranks": [
+    {"rank": 10, "title": "0〜10分", "rgb": [177, 80, 152]},
+    {"rank": 20, "title": "10〜20分", "rgb": [217, 159, 199]},
+    {"rank": 30, "title": "20〜30分", "rgb": [243, 142, 45]},
+    {"rank": 60, "title": "30〜60分", "rgb": [223, 102, 16]},
+    {"rank": 90, "title": "60〜90分", "rgb": [239, 231, 67]},
+    {"rank": 120, "title": "90〜120分", "rgb": [104, 182, 49]},
+    {"rank": 240, "title": "120〜240分", "rgb": [12, 102, 74]},
+    {"rank": 480, "title": "240〜480分", "rgb": [10, 58, 135]},
+    {"rank": 720, "title": "480〜720分", "rgb": [113, 202, 211]}
+  ]
+}

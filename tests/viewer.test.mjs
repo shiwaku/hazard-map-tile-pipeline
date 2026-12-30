@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { describe, formatNumeric, loadDatasets, popupHtml, readPixel } from '../viewer/src/layers.ts'
+import { describe, forcingMarkup, formatNumeric, indicatorMarkup, loadDatasets, popupHtml, readPixel } from '../viewer/src/layers.ts'
 
 const data = {
   id: 'test',
@@ -19,6 +19,25 @@ const data = {
 }
 const hit = { z: 18, x: 1, y: 2, i: 3, j: 4, r: 0, g: 0, b: 1, a: 255 }
 
+test('前提降雨はレイヤー別の公表値だけを表示し、未設定なら従来の凡例を保つ', () => {
+  assert.equal(forcingMarkup(data), '')
+  const river = structuredClone(data)
+  const forcing = river.tilejson.forcing = {
+    scenario: '想定最大規模', region: '⑬四国南部', area_km2: null, duration_hr: 24,
+    rainfall_mm: 1176, rainfall_1h_mm: 163, source: 'https://example.test/map.pdf',
+  }
+  const html = forcingMarkup(river)
+  assert.match(html, /24時間 1176 mm・1時間 163 mm/)
+  assert.match(html, /⑬四国南部・面積の記載なし/)
+  assert.match(html, /href="https:\/\/example.test\/map.pdf"/)
+  forcing.area_km2 = 12.5
+  forcing.scenario = '<img>'
+  forcing.source = 'javascript:alert(1)'
+  const escaped = forcingMarkup(river)
+  assert.match(escaped, /12.5 km²/)
+  assert.doesNotMatch(escaped, /<img>|javascript:/)
+})
+
 test('係数とオフセットの小数桁を残し、透明画素とゼロを区別する', () => {
   assert.match(popupHtml(data, hit), /0\.0001 m/)
   assert.match(popupHtml(data, { ...hit, b: 0 }), /0\.0000 m/)
@@ -33,6 +52,40 @@ test('実数値の属性を浸水深に固定しない', () => {
   duration.tilejson.datapng.numeric = { factor: 0.01, offset: 0, unit: 'min' }
   assert.doesNotMatch(describe(duration), /浸水深/)
   assert.match(popupHtml(duration, hit), /0\.01 min/)
+})
+
+test('時間区分を時刻と混同せず、量・単位の確度・区分をレイヤー別に表示する', () => {
+  const d = structuredClone(data)
+  d.tilejson.indicator = {
+    name: '浸水開始時間', hazard: '津波', representation: 'rank', unit: 'min',
+    time_reference: '地震発生から浸水深が30 cmに達するまで',
+    source: 'https://example.test/start',
+  }
+  d.tilejson.datapng = { tile_type: 'palette', value_kind: 'rank', value_field: '浸水時間' }
+  d.legend = { items: [{ r: 0, g: 0, b: 1, rank: 10, title: '0〜10分' }] }
+  assert.match(indicatorMarkup(d), /津波・浸水開始時間（min）/)
+  const html = popupHtml(d, hit)
+  assert.match(html, /0〜10分/)
+  assert.match(html, /指標<\/dt><dd>浸水開始時間（min）/)
+  assert.match(html, /元コード<\/dt><dd>10/)
+  assert.match(html, /地震発生から浸水深が30 cm/)
+  assert.doesNotMatch(popupHtml(d, { ...hit, a: 0 }), /浸水なし/)
+  d.tilejson.indicator.representation = 'category'
+  assert.match(describe(d), /区分コード/)
+  d.tilejson.indicator = { name: '時間', hazard: '洪水', representation: 'quantity', unit: 'min',
+    unit_status: 'inferred', source: 'javascript:alert(1)' }
+  d.tilejson.datapng = { tile_type: 'numeric', value_kind: 'depth', value_field: 't',
+    numeric: { factor: 0.01, offset: 0, unit: 'min' } }
+  assert.match(indicatorMarkup(d), /min・推定/)
+  assert.doesNotMatch(indicatorMarkup(d), /javascript:/)
+  assert.match(popupHtml(d, hit), /0\.01 min（単位は推定）/)
+  d.tilejson.indicator = { name: '浸水継続時間', hazard: '洪水', representation: 'quantity', unit: 'h' }
+  d.tilejson.datapng.numeric = { factor: 1, offset: 0, unit: 'h' }
+  assert.match(popupHtml(d, hit), /<b>1 h<\/b>.*浸水継続時間/)
+  assert.doesNotMatch(popupHtml(d, hit), /浸水深/)
+  d.tilejson.indicator = { name: '想定震度', hazard: '地震', representation: 'quantity' }
+  d.tilejson.datapng.numeric = { factor: .001, offset: 0, unit: '' }
+  assert.match(popupHtml(d, hit), /<b>0\.001<\/b>.*想定震度/)
 })
 
 test('地点照会は最大ズームのタイルを取得する', async () => {

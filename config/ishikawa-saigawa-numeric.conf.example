@@ -17,6 +17,7 @@
 #             出典を明記して利用する。
 
 DATASET_ID="ishikawa-saigawa-numeric"
+DATASET_NAME="石川県 犀川 浸水深（m）"
 SRC_DIR="data/ishikawa-saigawa"
 
 SRC_SRS="auto"                      # → EPSG:4612
@@ -38,7 +39,23 @@ NUM_UNIT="m"
 MIN_ZOOM=9
 MAX_ZOOM="auto"                     # → 18（5mメッシュのネイティブZL15＋3）
 
-DESCRIPTION="洪水浸水想定区域（想定最大規模）犀川 — 浸水深の実数値を保持する数値PNGタイル"
+# 石川県の公表図にある「犀川流域の2日間」を48時間に換算。
+FORCING_SCENARIO="想定最大規模"
+FORCING_REGION="⑥北陸"
+FORCING_DURATION_HR=48
+FORCING_AREA_KM2="unknown"
+FORCING_RAINFALL_MM=860
+FORCING_SOURCE="https://www.pref.ishikawa.lg.jp/kasen/sinsui-m/documents/0101_sai_l2_kuiki.pdf"
+
+HAZARD_TYPE="洪水"
+INDICATOR_NAME="浸水深"
+UNIT_STATUS="documented"
+INDICATOR_SOURCE="https://www.pref.ishikawa.lg.jp/kasen/sinsui-m/documents/0101_sai_l2_kuiki.pdf"
+SCENARIO="想定最大規模"
+# 数値の丸めによる区分変更を検査するための比較用凡例
+RANK_DEF="colors/water-depth-8rank.json"
+
+DESCRIPTION="浸水深を1 cm刻みに丸めて表示します。区分境界付近では原値から決めた区分と異なることがあります。"
 ATTRIBUTION="石川県 洪水浸水想定区域図オープンデータ（犀川・想定最大規模）"
 
 FETCH_URL="https://www.pref.ishikawa.lg.jp/kasen/sinsui-m/documents/1700060001_01maxall.zip"

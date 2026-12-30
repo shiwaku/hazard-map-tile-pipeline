@@ -31,6 +31,8 @@ INT24_MAX = 2 ** 23 - 1
 
 def encode(src_path, dst_path, factor, offset, src_nodata=None, block=512,
            creation_options=("COMPRESS=DEFLATE", "PREDICTOR=2", "TILED=YES")):
+    if not np.isfinite(factor) or factor <= 0 or not np.isfinite(offset):
+        raise ValueError("数値PNGの係数は正の有限値、オフセットは有限値で指定してください")
     src = gdal.Open(src_path)
     if src is None:
         raise SystemExit(f"開けない: {src_path}")
@@ -50,7 +52,6 @@ def encode(src_path, dst_path, factor, offset, src_nodata=None, block=512,
     ):
         dst.GetRasterBand(i).SetColorInterpretation(ci)
 
-    clipped_lo = clipped_hi = 0
     vmin = vmax = None
 
     for y0 in range(0, src.RasterYSize, block):
@@ -68,13 +69,12 @@ def encode(src_path, dst_path, factor, offset, src_nodata=None, block=512,
                 vmin = bmin if vmin is None else min(vmin, bmin)
                 vmax = bmax if vmax is None else max(vmax, bmax)
 
-            with np.errstate(invalid="ignore"):
-                nf = (v - offset) / factor
-            n = np.where(valid, np.rint(nf), 0).astype(np.int64)
-
-            clipped_lo += int(np.count_nonzero(valid & (n < INT24_MIN)))
-            clipped_hi += int(np.count_nonzero(valid & (n > INT24_MAX)))
-            n = np.clip(n, INT24_MIN, INT24_MAX)
+            # Step 4 単独の再実行でも、範囲外の値を端の値に置き換えない。
+            with np.errstate(invalid="ignore", over="ignore"):
+                rounded = np.where(valid, np.rint((v - offset) / factor), 0)
+            if np.any((rounded < INT24_MIN) | (rounded > INT24_MAX)):
+                raise ValueError(f"数値PNGの24ビット範囲外です。係数 {factor} とオフセット {offset} を確認してください")
+            n = rounded.astype(np.int64)
 
             u = (n & 0xFFFFFF).astype(np.uint32)  # 2 の補数 24 ビット
             r = ((u >> 16) & 0xFF).astype(np.uint8)
@@ -94,21 +94,13 @@ def encode(src_path, dst_path, factor, offset, src_nodata=None, block=512,
     dst.FlushCache()
     dst = None
 
-    if clipped_lo or clipped_hi:
-        print(
-            f"警告: 24ビット符号付き整数の範囲を超えた画素があり丸めた "
-            f"(下限超過 {clipped_lo}px / 上限超過 {clipped_hi}px). "
-            f"係数 f={factor} が小さすぎる可能性がある",
-            file=sys.stderr,
-        )
-
     return {
         "factor": factor,
         "offset": offset,
         "value_min": vmin,
         "value_max": vmax,
-        "encoded_min": None if vmin is None else int(round((vmin - offset) / factor)),
-        "encoded_max": None if vmax is None else int(round((vmax - offset) / factor)),
+        "encoded_min": None if vmin is None else round((vmin - offset) / factor),
+        "encoded_max": None if vmax is None else round((vmax - offset) / factor),
     }
 
 

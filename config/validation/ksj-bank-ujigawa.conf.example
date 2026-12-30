@@ -1,0 +1,18 @@
+# 検証用。河岸浸食のポリゴンだけに絞る。MESH_SIZE は試験用のラスタライズ間隔。
+DATASET_ID="ksj-bank-ujigawa"
+DATASET_NAME="宇治川 河岸浸食（検証用）"
+SRC_DIR="data/ksj-flood-ujigawa"
+SRC_PATTERN="A31a-42-25_39_8808040069"
+VALUE_FIELD="A31a_405"
+VALUE_KIND="category"
+TILE_TYPE="palette"
+RANK_DEF="colors/ksj-hazard-area.json"
+MESH_SIZE=5
+HAZARD_TYPE="洪水"
+INDICATOR_NAME="家屋倒壊等氾濫想定区域の危険区域区分"
+DATA_VERSION="国土数値情報 2025年度版"
+INDICATOR_SOURCE="https://nlftp.mlit.go.jp/ksj/gml/codelist/hazardous_area_classification_code.xlsx"
+DESCRIPTION="コード2は河岸浸食。細い部分が消える可能性があるため検証用に限定しています。"
+ATTRIBUTION="国土数値情報 洪水浸水想定区域データ（国土交通省、CC BY 4.0）を加工"
+FETCH_URL="https://nlftp.mlit.go.jp/ksj/gml/data/A31a/A31a-25/A31a-25_39_10_SHP.zip"
+FETCH_CONTAINS="8808040069"
