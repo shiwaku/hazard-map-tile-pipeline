@@ -61,6 +61,9 @@ jobs:
       - name: 指標・凡例・欠損・領域重複を検査する
         run: python3 tests/test_indicators.py -v
 
+      - name: 電子化ガイドラインのメッシュと指標を合成データで検査する
+        run: python3 tests/test_mlit.py -v
+
       - name: 投影格子と出力画素の位置を検査する
         run: python3 tests/test_projected_grid.py -v
 

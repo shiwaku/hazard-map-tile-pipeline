@@ -28,6 +28,7 @@ load_config() {
   DATASET_NAME=""               # ビューワの表示名。省略時は DATASET_ID
   SRC_DIR=""                    # 入力ディレクトリ。必須
   SRC_PATTERN=""                # ファイル名の部分一致で絞り込む（省略可）
+  MLIT_FILE=""                  # 電子化ガイドラインの原典。SRC_DIR からの相対パス
   SRC_SRS="auto"                # 入力の CRS。auto なら埋め込みから判定
   RASTER_GRID="auto"            # auto はメートル投影格子を保持。geographic は従来の経緯度格子
   VALUE_FIELD="auto"            # 区分コードまたは量が入っている属性名
@@ -49,9 +50,9 @@ load_config() {
   MAX_ZOOM_CAP=18
   TILE_RESAMPLING="near"        # 最大ZLと下位ZLの両方で最近傍法を使う
   TILE_FORMAT="png"
-  NUM_FACTOR=0.01               # 数値PNGの係数 f
+  NUM_FACTOR="auto"             # 一般入力は0.01、標準メッシュは指標の精度に合わせる
   NUM_OFFSET=0                  # 数値PNGのオフセット o
-  NUM_UNIT="m"
+  NUM_UNIT="auto"
   SRC_ENCODING="auto"           # 入力 DBF の文字コード。auto なら指定の無いものを CP932 と仮定
   MAKEVALID="true"              # ogr2ogr -makevalid を使うか
   PROCESSES=8
@@ -83,6 +84,33 @@ load_config() {
   WORK_DIR="$OUT_DIR/work"
   TILES_DIR="$OUT_DIR/tiles"
   INPUTS_JSON="$INSPECT_DIR/inputs.json"
+
+  if [[ -z "$MLIT_FILE" ]]; then
+    [[ "$NUM_FACTOR" != auto ]] || NUM_FACTOR=0.01
+    [[ "$NUM_UNIT" != auto ]] || NUM_UNIT=m
+  fi
+  # 標準入力では解析した指標と単位を再利用する。設定の切替時に別の中間ファイルを使わない。
+  if [[ "${STEP_NAME:-}" =~ ^0[2-5]_ && ( -n "$MLIT_FILE" || -f "$INSPECT_DIR/mlit.gpkg" ) ]]; then
+    local resolved
+    resolved="$(python3 - "$INPUTS_JSON" "$SRC_DIR" "$MLIT_FILE" "$HAZARD_TYPE" "$VALUE_FIELD" <<'PY'
+import json, sys
+from pathlib import Path
+
+manifest, source, filename, hazard, field = sys.argv[1:]
+result = json.loads(Path(manifest).read_text(encoding="utf-8"))
+info, d = result.get("mlit", {}), result["decisions"]
+if info.get("source", "") != filename or (filename and (
+        info["hazard"] != hazard or Path(result["src_dir"]).resolve() != Path(source).resolve() or
+        info["requested_field"] != field)):
+    raise SystemExit("原典または指標が入力検査時と異なります")
+if filename:
+    print(d["num_factor"], d["num_offset"], d["num_unit"], sep="|")
+PY
+)" || die "標準入力の検査結果を確認できません。Step 1 から実行してください"
+    if [[ -n "$MLIT_FILE" ]]; then
+      IFS='|' read -r NUM_FACTOR NUM_OFFSET NUM_UNIT <<< "$resolved"
+    fi
+  fi
 
   [[ -n "$TILE_URL" ]] || TILE_URL="./{z}/{x}/{y}.${TILE_FORMAT}"
 

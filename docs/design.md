@@ -1,56 +1,61 @@
 # 設計と実装
 
-[実行手順](../README.md)　[設定例](usage.md)　[検証結果とテスト手順](validation.md)
+このパイプラインでは、**原典の値をどの位置に置くか**と、**各画素からどの値を読み戻せるか**を別々に検査します。前者は入力の仕様・格子・座標変換で、後者は区分の定義・数値の丸め・画像の保存方法で決まります。
+
+[対応する標準メッシュ](mlit.md)　[設定方法](usage.md)　[指標の受入条件](hazard-indicators.md)　[検証結果](validation.md)
 
 ## 処理の流れ
 
-[run_pipeline.sh](../scripts/run_pipeline.sh) が Step 1〜5 を実行する。各スクリプトの第1引数は設定ファイル。
-以下のパスは `output/<DATASET_ID>/` を基準とする。取得した原本は `SRC_DIR` に置く。
+[run_pipeline.sh](../scripts/run_pipeline.sh) はStep 1〜5を実行します。取得とPMTilesへの変換は別コマンドです。表の相対パスはStep 1〜5では `output/<DATASET_ID>/` が基準です。
 
 | 工程 | 処理 | 主な生成物 |
 |---|---|---|
-| [0 取得](../scripts/00_fetch_data.sh)（任意） | サンプルのZIPを取得して展開 | 入力ポリゴン |
-| [1 検査](../scripts/01_inspect.sh) | 属性・値の分布・座標系・格子・ズーム範囲を決める | `inspect/inputs.json`、`inspect/report.md` |
+| [0 取得](../scripts/00_fetch_data.sh)（任意） | サンプルのZIPを取得して展開 | `SRC_DIR` 内の原典 |
+| [1 検査](../scripts/01_inspect.sh) | 属性・値の分布・座標系・格子・ズーム範囲を決める | `inspect/inputs.json`、`inspect/report.md`、標準入力では `inspect/mlit.gpkg` |
 | [2 前処理](../scripts/02_prepare.sh) | 座標系と属性を統一し、必要に応じて実数値を区分に変換 | `work/prepared.gpkg` の `_value` 列 |
 | [3 ラスタライズ](../scripts/03_rasterize.sh) | `gdal_rasterize` で画素に変換し、最近傍法で拡大 | `work/value.tif`、`work/value_hires.tif` |
 | [4 タイル生成](../scripts/04_make_tiles.sh) | 色付けまたは数値の符号化、投影格子の位置合わせ、`gdal raster tile` | `tiles/{z}/{x}/{y}.png` |
 | [5 メタデータ](../scripts/05_make_metadata.sh) | TileJSONとパレットPNG用の凡例を作成 | `tiles/tiles.json`、`tiles/legend.json` |
+| [配信用に変換](../tools/pack_pmtiles.py) | レイヤー単位で可逆WebPを収録し、元PNGと照合 | `_site/<ID>.pmtiles`、`_site/datasets.json` |
 
-[入力検査](../tools/inspect_inputs.py)の判定は `inputs.json` の `decisions` に保存し、後続のステップで再利用する。
-複数ファイルの座標系、値属性、値の種別が一致しない場合は処理を停止する。
-量や階級の入力に重複区画がある場合は、あらかじめ採用する値を決めておく。順序を持たない `category` では有効な区域同士の内部の重複を検出し、処理を止める。
+### 標準メッシュを読む場合
+
+`MLIT_FILE` を指定した場合、Step 1で次の順に処理します。
+
+1. [mlit_input.py](../tools/mlit_input.py) が原典と最も近い `METADATA.CSV` を選びます。`MAXALL_*.SHP` は6桁または8桁の分割番号に限定し、全域版、時間表、他のケースの混入を防ぎます。
+2. [mlit_tables.py](../tools/mlit_tables.py) がファイル名と水害から列、指標、単位、時間の起点を決定します。指標を変更するには `VALUE_FIELD` を指定します。浸水頻度はコード、それ以外の対象値は量です。
+3. [mlit_mesh.py](../tools/mlit_mesh.py) がコードから格子を復元し、全メッシュの四隅を照合します。SHPの座標が許容範囲内で丸められている場合も、変換にはコードから求めた位置を使います。
+4. 選択した値と形状をGeoPackageに書き、メッシュコードを主キーにします。分割ファイルをまたぐ重複もエラーになります。共通の値検査を通った結果を `inspect/mlit.gpkg` として保存し、Step 2の入力をこの1ファイルに限定します。
+
+### 従来のポリゴンを読む場合
+
+`MLIT_FILE` が空なら、[入力検査](../tools/inspect_inputs.py)で対象レイヤーの属性・座標系・格子を調べます。属性の候補や種別の推定には標本を使い、出力する値の範囲や凡例との対応は全件で調べます。複数ファイルの座標系、値属性、値の種別が食い違う場合は停止します。
+
+Step 2では入力を再列挙して先頭レイヤーを読みます。`-makevalid` が失敗した場合や入力1ファイルの全件が落ちた場合は、中途半端に追記された地物が残らないようにGeoPackageを作り直し、修復を外して全体を再試行します。`category` の区域では内部重複とラスタライズ後の消失も検査します。[量・階級の重複](hazard-indicators.md#変換から照会までの受入条件)は利用側で採用条件を決めます。
+
+### 検査から再開するときの情報
+
+| `inspect/inputs.json` のキー | 用途 |
+|---|---|
+| `files` | 座標系、属性、標本での統計、全件検査の結果。標準入力では正規化したメッシュの情報 |
+| `decisions` | 値属性と種別、格子の座標系・範囲・間隔・画素数、出力形式、ズーム。Step 2以降はここから判定結果を読む |
+| `mlit` | 標準入力だけに記録。指定した原典と列、水害、読んだファイルごとの件数、測地系、分割数、配布情報、注意事項 |
+| `indicator`、`forcing` | 指標と[前提降雨](usage.md#前提降雨を記録する)の情報。対応する設定がある場合に記録 |
+| `generation` | GDALの版、倍率、タイル生成方法と補間方法 |
+
+[共通処理](../scripts/lib/common.sh)は、標準入力の途中再開時に `SRC_DIR`、`MLIT_FILE`、`HAZARD_TYPE`、`VALUE_FIELD` を検査時の指定と照合し、決定済みの単位と係数を読みます。同じパスのファイルの差し替えや全設定の変更を検出する仕組みはありません。変更時は[Step 1から再実行](usage.md#検査後と再実行)してください。
 
 ## 格子とズーム
 
-### 元データの1マスをラスタライズ後の1画素に合わせる
+### 1メッシュを1画素に対応させる
 
-`RASTER_GRID=auto` では次のように格子を決める。
-
-- **地理座標系**では EPSG:4326 の経緯度格子を使い、`-tap` で原点を合わせる。
-- **メートル単位の投影座標系**では元の座標系のまま、全入力の左下を基準に
-  `-te` で範囲を指定する。たとえば5 m四方の区画を5 m四方の1画素にする。
-  元の原点が 5 m の整数倍にない場合も境界を保てる。
-  `MESH_SIZE=auto` では軸に平行な正方格子を対象とし、全頂点とファイル間の原点・間隔を検査する。
-
-規定外の間隔や格子状でない入力は `MESH_SIZE` を明示する。この場合は指定した
-解像度でラスタライズするので、元の1マスと1画素の対応は保証されない。
-旧版の経緯度格子を指定して比較する場合は `RASTER_GRID=geographic` とする。
-格子の決定は `inspect/inputs.json` の `grid_srs` と `grid_bounds` で確認できる。
-TileJSON の `bounds` はいずれも経緯度。
-
-### メッシュサイズの測り方
-
-メッシュ境界に沿ったポリゴンの頂点から、隣り合う異なる座標値の差を集計する。
-経緯度格子では角度、メートル単位の投影格子では距離を使う。
-
-| 入力の例 | 頂点間隔 | ラスタライズ時の格子 |
+| 入力 | `RASTER_GRID=auto` での処理 | 例 |
 |---|---|---|
-| 宇治川・浸水深 | 経度 0.225″ × 緯度 0.150″ | EPSG:4326、5 m 相当 |
-| 名古屋市・浸水深 | 東西 5 m × 南北 5 m | EPSG:2449、5 m 四方 |
-| 名古屋市・浸水継続時間 | 東西 25 m × 南北 25 m | EPSG:2449、25 m 四方 |
+| 標準入力の地域メッシュ | コードで分割数を確定。整数の行列番号から求めた格子外周を `-te` に渡し、浮動小数点の誤差による余分な行・列を避ける | 犀川の1 mm検証用データは3次メッシュの200分割 |
+| 従来の地理座標系 | 頂点間の経緯度差を調べ、EPSG:4326の経緯度格子に `-tap` で合わせる | 宇治川の浸水深は経度0.225″ × 緯度0.150″ |
+| メートル単位の投影座標系 | 元の座標系と入力全体の左下を維持し、`-te` で範囲を指定。`MESH_SIZE=auto` で軸に平行な正方格子の全頂点と原点・間隔を検査 | 名古屋市はEPSG:2449で浸水深5 m四方、継続時間25 m四方 |
 
-投影格子を保持する場合、角度への換算は行わない。
-XYZタイル用の座標変換は、ラスタライズと拡大、RGBAへの変換を終えた後に行う。
+投影入力では格子原点が間隔の整数倍でない場合も境界を保てます。格子状でないポリゴンに `MESH_SIZE` を明示した場合は指定解像度でラスタライズするため、1対1の対応は保証されません。`RASTER_GRID=geographic` は従来の経緯度格子との比較に使います。TileJSONの `bounds` はどの方式でも経緯度です。
 
 ### 拡大とXYZタイルの位置合わせ
 
@@ -67,77 +72,53 @@ EPSG:3857 の VRT を作る。最近傍法と `errorThreshold=0`（[gdalwarp の
 最近傍法なら全バンドが同じ元画素を参照する。平均や線形補間では凡例外の色や異なる数値が生じる。
 バンドごとに最頻値を取る方式でも、元にないRGBの組み合わせを作る可能性がある。
 
-### 最大ズームレベルの決め方
+### ズームの選び方
 
-タイル解像度がメッシュ 1 辺に最も近い ZL を**ネイティブZL**とする。
-ZL *z* のタイル解像度（256px タイル）は緯度 φ において
+緯度 φ、256画素のタイルでズーム0の解像度を `res0 = 156543.033928 × cos(φ)` m/px とします。既定の最小ズームは9です。最大ズームはメッシュの一辺 `mesh`（m）を基に次の式で選びます。
 
+```text
+native = round(log2(res0 / mesh))
+maxzoom = min(native + MAX_ZOOM_MARGIN, MAX_ZOOM_CAP)
 ```
-res(z) = 156543.033928 × cos(φ) / 2^z   [m/px]
-```
 
-なので `round(log2(res(0) / mesh))` で求まる。既定はこれに 3 段足して
-（＝メッシュ 1 辺が約 8px になる）、18 でクリップする。
-
-北緯35°では 5 m メッシュが最大 ZL18、10 m が ZL17、25 m が ZL15 になる。
-手動で指定する場合は `MAX_ZOOM` を設定する。
+既定の加算は3、上限は18です。北緯35°では5 mがズーム18、10 mが17、25 mが15になります。倍率を上げても原典の水深や時刻の精度は変わりません。
 
 ## 画素値とメタデータ
 
-産総研「グリッドPNGタイル 仕様」(0.1, 2020-12-15) に沿う。
+[産総研のグリッドPNGタイル仕様](https://gsj-seamless.jp/labs/datapng/gridpngtileSpec.html)に沿ってRGBに値を格納します。復号の前にアルファ値を検査します。0は値なし、255は有効です。RGBがすべて0でも、不透明なら数値の0（オフセット0の場合）になり得ます。
 
-**パレットPNGタイル**
+### 数値PNG
 
-- ピクセル値 `pv = 2^16 r + 2^8 g + b`。凡例情報は `tiles/legend.json`（JSON凡例フォーマット）
-- 無効値は不透明度 0。透明用の `nodata_rank` は既定で 0。有効な区分が 0 の場合は別の未使用コードを指定する
-- 同仕様の解説ページは、国土交通省「重ねるハザードマップ」のデータ配信を
-  パレットPNGタイルの適合例として挙げている
+[encode_numeric.py](../tools/encode_numeric.py) が量 `v` と係数 `f`、オフセット `o` から `n = round((v - o) / f)` を求め、符号付き24ビット整数の上位からRGBに格納します。表現範囲は −8,388,608〜8,388,607 です。`tiles.json` の `datapng.numeric` に `factor`、`offset`、`unit` を記録します。
 
-**数値PNGタイル**
+```text
+high = r       (r < 128)
+high = r - 256 (r >= 128)
+v = (65536 × high + 256 × g + b) × factor + offset
+```
 
-- `r' = r`（`r < 2^7`）または `r - 2^8`（`r ≧ 2^7`）、`v = f (2^16 r' + 2^8 g + b) + o`
-- 係数 `f` とオフセット `o` は `tiles/tiles.json` の `datapng.numeric` に書く。
-  これが無いと受け取り側は画素値から値を復元できない
-- 既定の `f = 0.01`、`o = 0` では、表現範囲は −83,886.08 〜 83,886.07。単位が m なら 1 cm 刻みになる
+標準入力の浸水深は既定で `factor=0.001` です。0.061 mなら整数61、RGBは (0, 0, 61) になります。青が1変わるだけで復号値が0.001 m変わります。また、1 cm刻みにした0.499 mは0.50 mになり、[原値と区分が異なる](validation.md#数値と区分の全ズーム比較)ことがあります。画像を可逆で保存しても、丸める前の桁は戻りません。
 
-[符号化処理](../tools/encode_numeric.py)では、`(v - o) / f` を最も近い整数に丸めて符号付き24ビットで格納する。
-数値の 0 は有効値として扱える。無効な画素は透明になる。
+### パレットPNG
 
-### 凡例の色は一意でなければならない
+[rankdef.py](../tools/rankdef.py) が [`colors/*.json`](../colors/) から分類用SQL、`gdaldem color-relief` のカラーマップ、`legend.json` を生成します。量は下限を含み上限を含まない区間で分類します。元がコードならコードをそのまま使います。RGBは凡例内で一意にし、`65536 × r + 256 × g + b` から区分を引きます。
 
-産総研の JSON凡例フォーマットは「r, g, b の組み合わせがファイル内で一意」を要求する。
-色が重複するとピクセル値から凡例項目を一意に引けない。
-[rankdef.py](../tools/rankdef.py) は定義ファイルの読み込み時にこれを検証する。
-
-### `gdaldem` のカラーマップに `nv` 行を書かない
-
-`nv` 行はバンドの NoData 値に展開されるため、ランク値より後ろに置くと
-「LUT が単調非減少でない」というエラーになる。このパイプラインでは
-`nodata_rank` に透明な色を割り当て、有効な区分と合わせて数値順に並べる。例えば既定の 0 は `0 0 0 0 0` と表す。
-
-### ランク定義は 1 か所にまとめる
-
-`colors/*.json` にランク値・しきい値・配色・出典をまとめ、そこから
-
-- `gdaldem color-relief` 用カラーマップ
-- 産総研 JSON凡例フォーマットの `legend.json`
-- 実数値 → ランクの分類 SQL（`CASE WHEN`）
-
-を生成する。量から区分を求める場合、下限 `min` を含み上限 `max` を含まない。区分コードとラベルだけの凡例からは実数値のしきい値を生成しない。
-
-#### 同梱のランク定義
+`nodata_rank` は既定で0です。有効コードに0があれば別の未使用コードにします。カラーマップは透明コードも数値順に並べます。`nv` を末尾に書くとNoDataの数値に展開された後で順序が崩れる場合があるため、例えば透明コード0には `0 0 0 0 0` を使います。
 
 | ファイル | 内容 | 出典 |
 |---|---|---|
-| `colors/water-depth-6rank.json` | 浸水深 6 ランク | 国土数値情報 浸水ランクコード ＋ 洪水浸水想定区域図作成マニュアル（第4版）図-7.2-1 |
-| `colors/water-depth-8rank.json` | 浸水深 8 ランク（詳細版） | 同マニュアル 図-7.2-2 / 表-7.2 |
-| `colors/flood-duration-7rank.json` | 浸水継続時間 7 ランク | 国土数値情報 浸水継続時間ランクコード ＋ 同マニュアル 表-7.4 |
-| `colors/nagoya-depth.json` | 名古屋市の浸水深 7 区分（m） | 市の洪水ハザードマップの区分、独自配色 |
-| `colors/nagoya-duration.json` | 名古屋市の浸水継続時間 6 区分（分と推定） | 同上 |
-| `colors/nagoya-tsunami-start.json` | 津波の浸水開始時間 9 区分 | 名古屋市の津波ハザードマップ、独自配色 |
-| `colors/ksj-hazard-area.json` | 家屋倒壊等氾濫想定区域の区分 | 国土数値情報の危険区域区分コード、独自配色 |
+| [`colors/water-depth-6rank.json`](../colors/water-depth-6rank.json) | 浸水深 6 ランク | 国土数値情報 浸水ランクコード ＋ 洪水浸水想定区域図作成マニュアル（第4版）図-7.2-1 |
+| [`colors/water-depth-8rank.json`](../colors/water-depth-8rank.json) | 浸水深 8 ランク（詳細版） | 同マニュアル 図-7.2-2 / 表-7.2 |
+| [`colors/flood-duration-7rank.json`](../colors/flood-duration-7rank.json) | 浸水継続時間 7 ランク | 国土数値情報 浸水継続時間ランクコード ＋ 同マニュアル 表-7.4 |
+| [`colors/nagoya-depth.json`](../colors/nagoya-depth.json) | 名古屋市の浸水深 7 区分（m） | 市の洪水ハザードマップの区分、独自配色 |
+| [`colors/nagoya-duration.json`](../colors/nagoya-duration.json) | 名古屋市の浸水継続時間 6 区分（分と推定） | 同上 |
+| [`colors/nagoya-tsunami-start.json`](../colors/nagoya-tsunami-start.json) | 津波の浸水開始時間 9 区分 | 名古屋市の津波ハザードマップ、独自配色 |
+| [`colors/ksj-hazard-area.json`](../colors/ksj-hazard-area.json) | 家屋倒壊等氾濫想定区域の区分 | 国土数値情報の危険区域区分コード、独自配色 |
+| [`colors/mlit-flood-frequency.json`](../colors/mlit-flood-frequency.json) | 洪水の浸水頻度7区分 | 電子化ガイドラインの頻度コード、独自配色 |
 
-[検証用の指標と受入条件](hazard-indicators.md)に、元の区分、欠損、位置の扱いをまとめた。
+### メタデータの引き継ぎ
+
+[make_metadata.py](../tools/make_metadata.py) は `indicator.representation` で量・階級・区域を区別し、従来の `datapng.value_kind` は `depth` と `rank` に保ちます。標準入力では `mlit` に `guideline`、`role`、`field`、`division`、`epsg` を記録します。ファイル別の件数や検査の注意事項はローカルの `inspect/inputs.json` で確認できます。
 
 ## ビューワの実装
 
@@ -150,7 +131,7 @@ MapLibre GL JS でレイヤーを表示し、クリック時には該当する�
 - 背景は国土地理院の最適化ベクトルタイル（PMTiles）と全国最新写真を切り替えられる。ハザードレイヤーは配信用にPMTiles（可逆WebP）、開発用にXYZ（PNG）を使う。
 - ライト・ダークテーマと診断表示（`?debug`）を備える。
 
-### 実装上の注意
+### 表示や照会で注意する点
 
 - タイルのURLは `resolveTemplate()` で組み立てる。`new URL()` で中括弧をエンコードすると `{z}` などの置換が失敗する。
 - Service Worker はオフラインキャッシュを持たない。初回の `controllerchange` での再読込を避けるため、登録前の `navigator.serviceWorker.controller` を確認する。
@@ -159,8 +140,7 @@ MapLibre GL JS でレイヤーを表示し、クリック時には該当する�
 
 ## 開発と公開
 
-開発時は `viewer/` で `npm ci` の後に `npm run dev` を実行する。[開発サーバー](http://localhost:8000/)は `output/` を `/data` に割り当てる。
-公開用のファイルだけを用意する場合はリポジトリのルートで次を実行する。
+開発用の `(cd viewer && npm run dev)` は `output/` を `/data` に割り当て、XYZを直接読みます。配信と同じ形式のローカルサイトを作るには次を実行します。
 
 ```bash
 (cd viewer && npm ci && npm run build)
@@ -174,70 +154,13 @@ MapLibre GL JS でレイヤーを表示し、クリック時には該当する�
 - [PMTiles](https://docs.protomaps.com/pmtiles/)のメタデータには、数値の係数・オフセット・単位または区分の凡例と出典を含める。`datasets.json` にも同じ情報を持たせ、レイヤー一覧の表示時に全ファイルの読み込みが発生しないようにする。
 - 配信にはHTTP Rangeが必要。MapLibreの描画と地点照会で同じPMTilesインスタンスを使い、照会時は `getZxy` で最大ズームの画像を取得する。色空間変換を無効にして画素を読み、XYZと共通の式で復号する。
 
-`inspect/` と `work/` は含まない。公開前に収録するデータセットと出典を確認する。
-Vite の `base: './'` とタイルの相対URLによりサブパスでも表示できる。
+`_site/` には `inspect/` や `work/` を含めません。公開先を別に用意する場合は、ビューワ、一覧、対象PMTilesを同じ階層に置きます。例えば公開デモの1ファイルの先頭だけを要求し、応答が `206 Partial Content` で `Content-Range` が要求範囲と一致するかを確認できます。
 
-[公開デモの更新](deployment.md)では、実データの変換と全画素照合をデータ更新時に手元で行う。
-PRでは変更箇所に応じてビューワのビルドや回帰テストを行う。公開に関係する変更が `main` に入ると、
-[GitHub Actions](../.github/workflows/pages.yml) が指定した版のPMTilesと一覧をGitHub Releasesから取得し、SHA-256を照合してビューワと一緒に [GitHub Pages](https://shiwaku.github.io/hazard-map-tile-pipeline/) に公開する。
-
-## ディレクトリ構成
-
-```
-.
-├── .github/workflows/
-│   ├── pages.yml             … ビューワのテストと固定版のタイルを使った公開
-│   └── pipeline.yml          … 変換処理の回帰テスト
-├── docs/                     … 設定例・設計・検証記録・テスト手順
-├── colors/                   … ランク定義（値・しきい値・配色・出典）
-├── config/
-│   ├── sample.conf.example                 … 設定テンプレート
-│   ├── pages-tiles.json                    … 公開データのタグ、対象とSHA-256
-│   ├── ksj-flood-ujigawa.conf.example      … ランク → パレットPNG
-│   ├── ksj-duration-ujigawa.conf.example   … 同じ河川の浸水継続時間
-│   ├── ishikawa-saigawa-numeric.conf.example… 実数値 → 数値PNG
-│   ├── ishikawa-saigawa-palette.conf.example… 同じ入力を → パレットPNG
-│   └── nagoya-*.conf.example             … 浸水深・浸水継続時間を各2形式で出力
-├── data/                     … 入力データ（gitignore／公開データのみ）
-├── output/                   … 中間・出力（gitignore）
-├── scripts/
-│   ├── 00_fetch_data.sh … Step 0: サンプルデータ取得（任意）
-│   ├── 01_inspect.sh … 05_make_metadata.sh
-│   ├── run_pipeline.sh  … Step 1〜5 の一括実行（--from / --to）
-│   ├── serve.sh         … ローカルプレビュー
-│   ├── build_site.sh    … 公開用サイトの組み立て（_site/）
-│   └── lib/common.sh    … 設定ロード・既定値・ログ
-├── tests/                    … 投影格子・タイルの画素位置・ビューワの回帰テスト
-├── tools/
-│   ├── inspect_inputs.py  … 入力検査・auto 値の解決
-│   ├── align_xyz.py       … 投影格子を最大ズームのXYZ画素に合わせる
-│   ├── rankdef.py         … ランク定義 → カラーマップ / 凡例 / 分類SQL
-│   ├── encode_numeric.py  … 実数値ラスター → 数値PNG の RGBA
-│   ├── make_metadata.py   … tiles.json / legend.json
-│   ├── validate_tiles.py  … 生成タイルの仕様適合検証
-│   ├── pack_pmtiles.py    … 可逆WebPのPMTiles作成と全画素照合
-│   ├── pages_tiles.py     … 公開するPMTilesの選択、取得と照合
-│   ├── make_dataset_index.py … output/ を走査して datasets.json を作る
-│   └── fetch_data.py      … ZIP の取得と CP932 ファイル名の展開
-└── viewer/                … MapLibre ビューワ（Vite + TypeScript）
-    ├── src/
-    │   ├── main.ts        … 地図・UI・クリックでの画素読み取り
-    │   ├── layers.ts      … タイルセットの読込・凡例・画素→値の復号
-    │   ├── basemap.ts     … 背景地図（淡色／写真、ダーク化）
-    │   ├── theme.ts       … ライト／ダークの保存と適用
-    │   ├── pale-style.json… 地理院 最適化ベクトルタイルのスタイル
-    │   └── style.css
-    ├── public/            … PWA マニフェスト・Service Worker・アイコン
-    └── vite.config.ts     … dev で output/ を /data として配信する
+```bash
+curl -sS -D - -o /dev/null -r 0-15 https://shiwaku.github.io/hazard-map-tile-pipeline/ksj-flood-ujigawa.pmtiles
 ```
 
-## 関連
-
-- [aerial-photo-tile-pipeline](https://github.com/shiwaku/aerial-photo-tile-pipeline)
-  … 航空写真（正射画像）から XYZ ラスタータイルを生成するパイプライン。
-  スクリプト構成・設定ファイル方式・`auto` 解決の考え方を揃えている。
-- [mlit-urban-planning-converter](https://github.com/shiwaku/mlit-urban-planning-converter)
-  … 都市計画決定GISデータのビューワ。`viewer/` はこちらを土台にしている。
+GitHub Pagesは[公開手順](deployment.md)で指定したReleaseのファイルを使います。ローカルで生成した全レイヤーが自動で公開されることはありません。
 
 ## 参考
 

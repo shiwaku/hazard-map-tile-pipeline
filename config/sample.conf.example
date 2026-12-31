@@ -1,4 +1,5 @@
-# 設定サンプル。cp して config/<name>.conf として使う（*.conf は gitignore）。
+# 従来のポリゴン入力用。電子化ガイドラインのメッシュCSV・SHPには config/mlit.conf.example を使う。
+# cp して config/<name>.conf として使う（*.conf は gitignore）。
 # 値が "auto" のものは Step 1 が実データから判定する。判定根拠は
 # output/<DATASET_ID>/inspect/report.md に残るので、鵜呑みにせず確認してから流すこと。
 

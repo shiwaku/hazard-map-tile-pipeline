@@ -70,6 +70,9 @@ def build_tilejson(inputs, tile_url, tile_format, attribution=None, name=None,
             raise ValueError("数値の単位が入力検査時と異なります。Step 1 から再実行してください")
     if inputs.get("forcing"):
         tj["forcing"] = inputs["forcing"]
+    if inputs.get("mlit"):
+        # ローカルのパスや原典の連絡先は公開メタデータに含めない。
+        tj["mlit"] = {k: inputs["mlit"][k] for k in ("guideline", "role", "field", "division", "epsg")}
     tj["datapng"] = ext
     return tj
 

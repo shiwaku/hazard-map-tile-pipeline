@@ -1,33 +1,42 @@
-# 公開デモの更新
+# 公開デモの更新と復旧
 
-[公開デモ](https://shiwaku.github.io/hazard-map-tile-pipeline/)はビューワ、`datasets.json`、各レイヤーのPMTilesを同じディレクトリから配信する。データの保管先は[GitHub Releases](https://github.com/shiwaku/hazard-map-tile-pipeline/releases)で、地図の表示や地点照会の際はGitHub PagesにHTTP Rangeでアクセスする。
+[公開デモ](https://shiwaku.github.io/hazard-map-tile-pipeline/)のタイルは**データ更新時に手元で生成・検証**します。GitHub ActionsはPRの回帰テストと、検証済みデータを使ったPagesの更新を担当します。
 
-| 変更 | PRで実行する処理 | mainで実行する処理 |
+| 場所 | 保管・配信するもの |
+|---|---|
+| Gitリポジトリ | コード、設定例、[公開対象のID・順序、タグ、SHA-256](../config/pages-tiles.json) |
+| [GitHub Releases](https://github.com/shiwaku/hazard-map-tile-pipeline/releases) | 版ごとの `datasets.json` と `<ID>.pmtiles`。元データ・XYZ・ビューワ本体は添付しません |
+| GitHub Pages | ビューワ、[データセット一覧](https://shiwaku.github.io/hazard-map-tile-pipeline/datasets.json)、各PMTiles。地図は同じ配信元にHTTP Rangeで必要な範囲を要求します |
+
+[初回の公開版](https://github.com/shiwaku/hazard-map-tile-pipeline/releases/tag/tiles-2026-12-30.1)は洪水8レイヤーです。PMTilesの合計は107,209,816バイト、一覧を含む9ファイルの合計は107,236,676バイトです。最大の1ファイルは名古屋市の浸水深の数値レイヤーで81,616,151バイトです。
+
+## 変更ごとに必要な作業
+
+| 変更 | PRで動く処理 | mainへのマージ後 |
 |---|---|---|
-| ビューワ、公開設定、配信処理 | 設定の検査、テスト、ビューワのビルド | ビルド、固定した版の取得・照合、Pagesの更新 |
-| 変換処理、色、入力設定 | 小さな合成データと同梱の参照表による回帰テスト | なし |
-| README・資料だけ | なし | なし |
+| Markdownのみ | なし | 公開内容は変わりません |
+| 読み込み、変換、入力設定、凡例 | [Pipeline tests](../.github/workflows/pipeline.yml)で合成データと同梱の参照表を検査 | 公開データはそのままです |
+| ビューワ、配信処理、公開設定 | [Pages](../.github/workflows/pages.yml)で設定・地点照会のテストとビルド | 指定版を取得・検証し、Pagesを更新します |
+| 公開対象の入れ替え | 先に手元で生成し、Releaseを作成。公開設定をPRに含める | 公開設定のマージ後に版が切り替わります |
 
-[Pages](../.github/workflows/pages.yml) と [Pipeline tests](../.github/workflows/pipeline.yml) の両方に関係する変更では、PRで両方のテストが動く。自治体などからの原本取得や公開用のタイル生成はどちらのワークフローでも行わない。
+両方のワークフローに該当するPRでは両方が動きます。Pages用のテストだけの変更はPRの検査までです。新しい水害や指標の読み込みを実装しても、[検証用の設定](../config/validation/)が公開対象に加わることはありません。
 
 ## ビューワだけを更新する
 
-`viewer/` の変更をPRにする。マージすると [config/pages-tiles.json](../config/pages-tiles.json) のタグとSHA-256で固定したファイルを再利用する。新しいデータを公開するまで、この設定は変更しない。
-
-手元でPagesと同じ構成を組み立てる場合は、Node.js 22、Python 3.11以上、GitHub CLIを用意する。リポジトリのルートで実行する。
+`viewer/` を変更し、[回帰テスト](validation.md#回帰テスト)の結果を確認してPRを作ります。公開設定は既存の版のままにします。手元で同じ配信構成を確認するには、Node.js 22、Python 3.11以上、GitHub CLIを用意し、ルートで実行します。
 
 ```bash
 (cd viewer && npm ci && npm run build)
 python3 tools/pages_tiles.py install viewer/dist
 ```
 
-[配信用の処理](../tools/pages_tiles.py)は指定したファイルだけを一時ディレクトリに取得し、全ファイルのSHA-256、レイヤーのID・順序・相対パスを検査する。不一致や欠落があればPagesへのアップロード前に停止し、前回の公開内容が残る。再実行するときはビューワのビルドからやり直す。
+[install](../tools/pages_tiles.py) は設定にあるファイルのみを一時フォルダに取得します。SHA-256、ID・順序、相対パス、WebP指定を照合してから `viewer/dist/` にコピーします。出力先にはビルド済みの `index.html` が必要です。既存の一覧やPMTilesがある場合はビューワのビルドからやり直します。
 
 ## データを更新する
 
 ### 1. 手元で生成・検証する
 
-[生成環境](../README.md#準備)を用意し、公開用のデータだけを置いた作業ディレクトリで実行する。すでに検証したPMTilesがある場合は手順2に進める。
+[変換環境](../README.md#準備)を用意し、公開用のデータだけを置いた作業ディレクトリで実行します。下記は初回の8レイヤーをすべて作る例です。検証済みのPMTilesがそろっていれば手順2に進めます。
 
 ```bash
 set -euo pipefail
@@ -46,11 +55,13 @@ python3 tools/compare_tile_pairs.py output/ishikawa-saigawa-numeric/tiles output
 python3 tools/pack_pmtiles.py output _site
 ```
 
-取得済みのZIPは再利用される。配布元で同名のZIPが更新された場合は、該当する `00_fetch_data.sh` の第2引数に `--force` を渡す。犀川の丸めによる[既知の区分差](validation.md#数値と区分の全ズーム比較)と、新しい差を区別する。PMTiles作成時は全タイルの座標と復号後のRGBAを元PNGと照合する。
+- ZIPは同名のキャッシュを再利用します。配布元の更新時は `./scripts/00_fetch_data.sh "$conf" --force` で再取得します。手動で配置した標準メッシュなど、`FETCH_URL` のない設定では取得を省きます。
+- [犀川の1 cm刻みで生じる区分差](validation.md#数値と区分の全ズーム比較)と新たな差を区別します。標準メッシュを初めて収録するときは[原典と画素の照合](validation.md#標準入力の検証)も行います。
+- `pack_pmtiles.py` はローカルのすべてのタイルセットを対象にし、全ズームの座標と復号後のRGBAを元PNGと照合します。この時点の `_site/` は公開対象を絞る前の作業用です。
 
-### 2. 公開対象を選び、新しい版を作る
+### 2. 公開するファイルを確定する
 
-`tiles-YYYY-MM-DD.N` 形式の未使用のタグを決める。次は同日に2回目の更新をする例。
+生成に使用したコミットと[出典・加工内容・利用条件](../data/README.md#サンプルと検証データ)を確認します。未使用の `tiles-YYYY-MM-DD.N` タグと、まだ存在しない出力先を用意します。以下のタグは記入例です。
 
 ```bash
 tag=tiles-2026-12-30.2
@@ -60,11 +71,11 @@ python3 tools/pages_tiles.py verify "$dir"
 git diff -- config/pages-tiles.json
 ```
 
-`prepare` は設定にあるIDのPMTilesだけを新規ディレクトリへコピーし、各アーカイブのメタデータから `datasets.json` を作り、タグと各ファイルのSHA-256を設定に書き戻す。収録対象を変える場合だけ、`--layers` に公開順で全IDを渡す。公開用の設定例は `config/<ID>.conf.example` に置く。
+`prepare` は現在の公開IDに対応するPMTilesを新規フォルダへコピーし、各アーカイブのメタデータから一覧を作り直します。**このコマンドが `config/pages-tiles.json` を更新します。** 差分でタグ、全IDの順序、ハッシュを確認します。収録対象を変える場合だけ `--layers` に新しい公開順で**全ID**を指定し、対応する公開用設定例を `config/<ID>.conf.example` に置きます。
 
-### 3. Releaseの公開後に設定をマージする
+### 3. Releaseを作り、取得まで検証する
 
-[出典と利用条件](../data/README.md)と加工内容を確認する。検証専用のデータやビューワ本体を含めず、生成した公開対象だけを新しいタグに添付する。生成に使用したコミットを `--target` に指定する。
+生成に使ったコミットがGitHubにあり、手元の `HEAD` と一致することを確認します。Releaseには手順2の新規フォルダに集めたデータだけを添付します。説明文は実際の対象に合わせます。
 
 ```bash
 gh release create "$tag" "$dir/datasets.json" "$dir"/*.pmtiles \
@@ -74,4 +85,14 @@ gh release create "$tag" "$dir/datasets.json" "$dir"/*.pmtiles \
 python3 tools/pages_tiles.py install viewer/dist
 ```
 
-取得と照合に成功したら、`config/pages-tiles.json` の変更をPRでレビューしてマージする。Releaseの作成だけでは公開デモは切り替わらない。元の版に戻すときは設定ファイルを以前の内容に戻してマージする。過去のReleaseは上書きしない。
+### 4. 公開設定をマージする
+
+取得と照合に成功したら、`config/pages-tiles.json` の変更をPRでレビューし、マージします。Release作成だけではデモは切り替わりません。Pagesの完了後に公開中の一覧のID・順序・対象ファイルと、[Range応答](design.md#開発と公開)を確認します。
+
+## 失敗時の切り分けと復旧
+
+| 状況 | 対応 |
+|---|---|
+| `verify` で欠落やSHA-256の不一致 | 同じタグのファイルと設定を使ったか確認します。公開済みの添付ファイルは上書きせず、内容を修正するときは新しい版を作ります |
+| `install` で停止 | Releaseの公開状態、ファイル名、タグ、GitHub CLIの参照先とビルド先を確認します。照合が通るまでPagesへアップロードされません |
+| 公開後にデータを戻したい | 以前の版の `config/pages-tiles.json` を復元するPRを作り、マージします。復旧に使う過去のReleaseは残します |

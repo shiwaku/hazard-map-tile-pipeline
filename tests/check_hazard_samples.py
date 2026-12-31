@@ -1,6 +1,8 @@
-"""検証用3データの原典と、拡大前ラスタ・PMTilesを全件照合する。公開データ取得後に実行。"""
+"""検証用の原典と拡大前ラスタ・PMTilesを全件照合する。--mlit で犀川だけを調べる。"""
 
 import argparse
+import sys
+import tempfile
 from io import BytesIO
 from pathlib import Path
 
@@ -13,12 +15,17 @@ gdal.UseExceptions()
 ogr.UseExceptions()
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+
+from pack_pmtiles import pack
+
 # 配布ファイルと値属性を変換設定とは独立に指定する。
 SAMPLES = {
     "nagoya-tsunami-start": ("nagoya-tsunami-start/*.shp", "浸水時間", 3186996, 17),
     "nagoya-seismic-intensity": ("nagoya-seismic-intensity/*.shp", "I_S", 126385, 14),
     "ksj-bank-ujigawa": ("ksj-flood-ujigawa/A31a-42-25_39_8808040069*.shp", "A31a_405", 5, 18),
 }
+MLIT_SAMPLE = {"ishikawa-saigawa-mm": ("ishikawa-saigawa/MAXALL.SHP", "浸水深", 1397147, 18)}
 
 
 def read_source(pattern, field, count):
@@ -89,15 +96,15 @@ def check_raster(path, xy, crs, expected, tolerance):
     return report("拡大前", row * w + col, expected, actual, tolerance)
 
 
-def check_tiles(path, xy, crs, expected, tolerance, zoom):
+def check_tiles(path, xy, crs, expected, tolerance, zoom, unit=""):
     read = MemorySource(path.read_bytes())
     meta = Reader(read).metadata()
     if meta["maxzoom"] != zoom:
         raise ValueError(f"{path} の最大ズームを確認してください")
     if tolerance:
         spec = meta["datapng"]["numeric"]
-        if (spec["factor"], spec["offset"], spec["unit"]) != (.001, 0, ""):
-            raise ValueError("震度の数値設定が変わっています")
+        if (spec["factor"], spec["offset"], spec["unit"]) != (.001, 0, unit):
+            raise ValueError("検証対象の数値設定が変わっています")
     else:
         codes = {int(item["value"], 16): item["rank"] for item in meta["legend"]["items"]}
 
@@ -125,7 +132,7 @@ def check_tiles(path, xy, crs, expected, tolerance, zoom):
         r, g, b, alpha = rgba.astype(np.int32).T
         rgb = (r << 16) + (g << 8) + b
         if tolerance:
-            # この検証の震度は全件が正の値。
+            # この検証の震度・浸水深は全件が正の値。
             actual[indices[alpha == 255]] = rgb[alpha == 255] * spec["factor"]
         else:
             # 凡例外の不透明色は値違い。透明画素やタイル欠落とは分けて数える。
@@ -137,18 +144,29 @@ def check_tiles(path, xy, crs, expected, tolerance, zoom):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--site", type=Path, default=ROOT / "_site")
+    parser.add_argument("--site", type=Path, help="照合する既存PMTilesのフォルダ")
     parser.add_argument("--output", type=Path, default=ROOT / "output")
+    parser.add_argument("--mlit", action="store_true", help="犀川 MAXALL の1mm刻みのレイヤーを照合")
     args = parser.parse_args()
     if not features.check("webp"):
         raise SystemExit("可逆WebPを読めるPillowが必要です。READMEの実行環境を確認してください")
     ok = True
-    for name, (pattern, field, count, zoom) in SAMPLES.items():
+    samples = MLIT_SAMPLE if args.mlit else SAMPLES
+    for name, (pattern, field, count, zoom) in samples.items():
         print(f"{name}　{field}　{count:,} 件", flush=True)
         xy, expected, crs = read_source(pattern, field, count)
-        tolerance = .0005 if field == "I_S" else 0
+        tolerance = .0005 if field in ("I_S", "浸水深") else 0
         ok &= check_raster(args.output / name / "work/value.tif", xy, crs, expected, tolerance)
-        ok &= check_tiles(args.site / f"{name}.pmtiles", xy, crs, expected, tolerance, zoom)
+        if args.mlit and args.site is None:
+            # 公開用のサイトを触らず、今回検証する1レイヤーだけをまとめる。
+            with tempfile.TemporaryDirectory() as tmp:
+                target = Path(tmp) / f"{name}.pmtiles"
+                pack(args.output / name / "tiles", target)
+                ok &= check_tiles(target, xy, crs, expected, tolerance, zoom, unit="m")
+        else:
+            site = args.site or ROOT / "_site"
+            ok &= check_tiles(site / f"{name}.pmtiles", xy, crs, expected, tolerance, zoom,
+                              unit="m" if args.mlit else "")
     if not ok:
         raise SystemExit(1)
 

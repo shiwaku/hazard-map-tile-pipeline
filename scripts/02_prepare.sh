@@ -9,7 +9,7 @@ STEP_NAME="02_prepare"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 load_config "${1:-}"
 require_cmd ogr2ogr ogrinfo
-resolve_src_encoding
+[[ -n "$MLIT_FILE" ]] || resolve_src_encoding
 
 value_field="$(decision value_field)"
 value_kind="$(decision value_kind)"
@@ -66,6 +66,15 @@ convert_one() {
   "${cmd[@]}"
 }
 
+conversion_inputs() {
+  if [[ -n "$MLIT_FILE" ]]; then
+    # 検査したスナップショットだけを使う。MAXALL_TIME やコンターを再探索しない。
+    printf '%s\0' "$INSPECT_DIR/mlit.gpkg"
+  else
+    list_inputs "$SRC_DIR" "$SRC_PATTERN"
+  fi
+}
+
 # 入力をすべて 1 つの GPKG にまとめる。-makevalid の有無はデータセット全体で
 # 揃える（ファイルごとに切り替えると、失敗した append の残骸と正常分の区別が
 # つかず二重登録になりうる）。やり直すときは GPKG ごと作り直す。
@@ -95,7 +104,7 @@ convert_all() {
     log "  → $added 件追加（累計 $after 件）"
     first=0
     count=$(( count + 1 ))
-  done < <(list_inputs "$SRC_DIR" "$SRC_PATTERN")
+  done < <(conversion_inputs)
 
   [[ $count -gt 0 ]] || die "入力が 1 件も無い: $SRC_DIR"
   CONVERTED_FILES=$count

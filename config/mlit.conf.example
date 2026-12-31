@@ -1,0 +1,22 @@
+# 国土交通省「浸水想定区域図データ電子化ガイドライン」第5.1版
+# 1設定につき1つの想定規模・河川またはケース・指標を選ぶ。詳しくは docs/mlit.md。
+DATASET_ID="mlit-flood-depth"
+DATASET_NAME="洪水 浸水深（最大包絡）"
+HAZARD_TYPE="洪水"              # 洪水 / 内水 / 高潮 / 津波
+SRC_DIR="data/mlit"
+MLIT_FILE="MAXALL/MAXALL_CSV/MAXALL.CSV"  # SRC_DIR からの相対パス
+# 公表用のGISデータを使う場合の例
+# MLIT_FILE="MAXALL/MAXALL_SHAPE/MAXALL.SHP"
+# MLIT_FILE="MAXALL/MAXALL_SHAPE/MAXALL_*.SHP"  # 2次または3次メッシュ分割版
+# 同じフォルダに METADATA.CSV があれば自動で照合する。
+
+VALUE_FIELD="auto"
+TILE_TYPE="auto"               # 量は数値、浸水頻度コードはパレット
+# 浸水深を色分けする場合は、次の2行を併せて指定する。
+# TILE_TYPE="palette"
+# RANK_DEF="colors/water-depth-6rank.json"
+# 出典、想定規模、資料の版は原典で確認して記入する。
+# ATTRIBUTION=""
+# INDICATOR_SOURCE=""
+# SCENARIO=""
+# DATA_VERSION=""
