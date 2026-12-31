@@ -16,13 +16,16 @@ grid_srs="$(decision grid_srs)"
 if [[ "$grid_srs" == "EPSG:4326" ]]; then
   dx="$(decision lon_step_deg)"
   dy="$(decision lat_step_deg)"
-  extent_args=(-tap)
 else
   dx="$(decision mesh_side_m)"
   dy="$dx"
+fi
+if [[ "$grid_srs" == "EPSG:4326" && -z "$MLIT_FILE" ]]; then
+  extent_args=(-tap)
+else
   read -r -a bounds <<< "$(decision grid_bounds)"
-  [[ ${#bounds[@]} == 4 ]] || die "投影格子の範囲が無い。Step 1 から実行すること"
-  # -tap では、座標 0 からメッシュ幅の整数倍だけずれた格子しか指定できない。
+  [[ ${#bounds[@]} == 4 ]] || die "格子の範囲が無い。Step 1 から実行すること"
+  # 原点を保持する投影格子と、メッシュコードで位置が確定した地域メッシュ。
   extent_args=(-te "${bounds[@]}")
 fi
 [[ -n "$dx" && -n "$dy" ]] || die "メッシュ間隔が inputs.json に無い。MESH_SIZE を明示すること"

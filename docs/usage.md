@@ -1,8 +1,25 @@
-# データ別の設定例と操作方法
+# 入力の選択から地点照会まで
 
-[実行手順](../README.md)で準備した環境を使います。コマンドはリポジトリのルートから実行してください。
+[環境を準備](../README.md#準備)し、リポジトリのルートからBashで実行します。設定ファイルはBashの `source` で読み込むため、内容を確認してから使ってください。
 
 ## 設定例を選ぶ
+
+### 電子化ガイドラインの標準メッシュ
+
+[テンプレート](../config/mlit.conf.example)を `config/mlit.conf` にコピーし、[配布元のデータ](../data/README.md#標準メッシュの配置)を指定します。`HAZARD_TYPE` と `MLIT_FILE` を決めると、指標・単位・数値の刻みが[ファイル別の定義](mlit.md#対象ファイル)から決まります。
+
+| 読みたい指標 | 水害 | ファイル名 | 指定の要点 |
+|---|---|---|---|
+| 最大包絡の浸水深 | 洪水・内水・高潮・津波 | `MAXALL.CSV`、`MAXALL.SHP` | `VALUE_FIELD=auto`。区分にする場合は `TILE_TYPE=palette` と `RANK_DEF=colors/water-depth-6rank.json` を指定 |
+| 浸水深0.5 m以上の継続時間 | 洪水・内水・高潮 | `MAXALL_TIME.CSV` | `auto` で分単位。時間単位の凡例とは組み合わせられません |
+| 波源別の浸水開始時間 | 津波 | `CASE001_TIME.CSV` など | `auto` で水面変動発生からの分数。`MAXALL_TIME.CSV` では最大浸水深になります |
+| 浸水頻度 | 洪水 | `RISKMAP_ALL.CSV` など | `RANK_DEF=colors/mlit-flood-frequency.json` を指定。数値出力は不可 |
+
+`MLIT_FILE` にはファイル名を含む相対パスを書きます。新しい入力は[検査から実行](#自動判定を確認する)してください。試すだけなら[1件のCSV](mlit.md#1メッシュで試す)か[犀川の検証設定](../config/validation/ishikawa-saigawa-mm.conf.example)を使えます。犀川は旧測地系のSHPを1 mm刻みで変換します。[同じ原典から区分を作って比較](validation.md#同じ標準メッシュで数値と区分を比較する)できます。
+
+### 公開デモの8レイヤー
+
+下表は[公開版](../config/pages-tiles.json)の設定です。従来のポリゴン入力を使い、レイヤーごとに出力形式を固定しています。
 
 | 元データ | 出力 | 設定ファイル |
 |---|---|---|
@@ -15,33 +32,42 @@
 | 名古屋市の浸水継続時間（25 mメッシュ） | パレットPNG | [継続時間の6区分](../config/nagoya-duration-palette.conf.example) |
 | 同じ継続時間の実数値 | 数値PNG | [0.01分刻み（単位は推定）](../config/nagoya-duration-numeric.conf.example) |
 
-例えば犀川の 2.34 m の地点では、数値PNGで「2.34 m」、パレットPNGで「1.0 m以上3.0 m未満」を読み取れます。
-宇治川の継続時間のコード `1` は「12時間未満」を表します。コードだけから実際の時間は求められません。
+小さな例として、国土数値情報 A31a の宇治川の浸水深を変換します。
 
-サンプルを切り替えるには、[実行手順](../README.md#サンプルを変換する)の `conf` に上のファイルのパスを指定します。
-両形式を作るときは、出力を上書きしないよう `DATASET_ID` を分けます。
+```bash
+conf=config/ksj-flood-ujigawa.conf.example
+./scripts/00_fetch_data.sh "$conf"
+./scripts/run_pipeline.sh "$conf"
+python3 tools/validate_tiles.py output/ksj-flood-ujigawa/tiles
+```
+
+取得処理は `FETCH_URL` のある設定でだけ実行します。`run_pipeline.sh` は展開済みのデータを使ってStep 1〜5を進めます。ほかのレイヤーでは `conf` と検査対象のIDを変更します。
 
 ## 手元のデータに合わせる
 
-[設定テンプレート](../config/sample.conf.example)のコピーを編集します。[入力フォルダ](../data/README.md)は指標ごとに分けます。
+同じ条件で数値と区分を作る場合も `DATASET_ID` を分けます。`output/<DATASET_ID>/` に検査結果と生成物がまとまります。既定では再実行時に同じIDのタイルを作り直します。
 
-| 項目 | 設定の目安 |
-|---|---|
-| `SRC_DIR` / `SRC_PATTERN` | 入力フォルダと、対象ファイル名に含まれる文字列。空欄のパターンは対象形式の全ファイルに一致 |
-| `DATASET_ID` | 出力先 `output/<id>/` の名前。同じ名前で再実行すると既定ではタイルを作り直す |
-| `DATASET_NAME` | ビューワでの表示名。省略時は `DATASET_ID` を表示 |
-| `VALUE_FIELD` | 読み取る属性名。複数の数値列があるときは明示する |
-| `VALUE_KIND` | 量は `quantity`（従来の `depth` と同じ）、順序のあるコードは `rank`、順序のない区分は `category`。整数の時間も `quantity` を明示する |
-| `TILE_TYPE` | `auto` ではコードが `palette`、量が `numeric`。しきい値で量を色分けする場合は `palette` |
-| `RANK_DEF` | [凡例のJSON](../colors/)。コードの意味と、実数値のしきい値の単位を原本に合わせる |
-| `NUM_UNIT` / `NUM_FACTOR` / `NUM_OFFSET` | 数値PNGの単位、刻み幅、オフセット。単位の表記を変えても数値は換算されない |
-| `ATTRIBUTION` | 配信時に示すデータの出典。生成した `tiles.json` に記録される |
+### 従来のポリゴン入力
+
+国土数値情報などの別仕様や自治体ごとの属性には[ポリゴン用テンプレート](../config/sample.conf.example)を使います。`MLIT_FILE` を空にするとこちらの処理になります。
+
+- `SRC_DIR` 配下を再帰的に探します。`SRC_PATTERN` で名前を絞り、想定規模、指標、単位の異なるファイルが混ざらないようにします。`MAXALL` だけを指定すると `MAXALL_TIME` も含まれ得ます。
+- 対象はシェープファイル、GeoJSON、FlatGeobufなどのポリゴンです。各ファイルの先頭レイヤーを使用します。GeoPackageは[Step 2のSQL](../scripts/02_prepare.sh)から `geometry` として参照できる形状列が必要です。`geom` 列のままのGeoPackageやGMLは、あらかじめ対象レイヤーを対応形式に変換してください。
+- `VALUE_FIELD` で1属性を選びます。複数の値が同じ場所に重なるデータは、[重複の扱い](hazard-indicators.md#変換から照会までの受入条件)を先に決めます。
+
+| 元の属性 | `VALUE_KIND` | 出力の設定 |
+|---|---|---|
+| 浸水深や経過時間などの量 | `quantity`（旧名 `depth`） | `numeric` では `NUM_UNIT`、`NUM_FACTOR`、`NUM_OFFSET` で単位・刻み・オフセットを指定。`palette` では原値と同じ単位のしきい値を指定 |
+| 順序のある区分コード | `rank` | `palette` とコードを網羅する `RANK_DEF` |
+| 順序のない区域区分 | `category` | `palette`、`kind=category` の凡例、災害種別と指標名 |
+
+`TILE_TYPE=auto` では量が数値、コードがパレットです。`NUM_UNIT` は表示用の単位で、値の換算はしません。整数の時間も量として明示します。宇治川の継続時間のコード `1` は「12時間未満」を表し、正確な時間は分かりません。
 
 ### 災害種別と指標を指定する
 
-`HAZARD_TYPE` に災害種別、`INDICATOR_NAME` に指標名を指定します。新たに設けた `category` ではこの2項目が必須です。任意で `DATA_VERSION`、`SCENARIO`、`INDICATOR_SOURCE`（根拠のURL）、`TIME_REFERENCE`（時間の起点・条件）も指定できます。
+`HAZARD_TYPE` に災害種別、`INDICATOR_NAME` に指標名を指定します。`category` ではこの2項目が必須です。任意で `DATA_VERSION`、`SCENARIO`、`INDICATOR_SOURCE`（根拠のURL）、`TIME_REFERENCE`（時間の起点・条件）も指定できます。
 
-単位は数値なら `NUM_UNIT`、区分なら凡例の `unit` から取得します。単位なしの数値には `NUM_UNIT=""` を指定します。資料に明記された単位は `UNIT_STATUS=documented`、推定した単位は `UNIT_STATUS=inferred` とし、推定の根拠を `DESCRIPTION` に記載します。
+従来のポリゴン入力では、単位は数値なら `NUM_UNIT`、区分なら凡例の `unit` から取得します。単位なしの数値には `NUM_UNIT=""` を指定します。資料に明記された単位は `UNIT_STATUS=documented`、推定した単位は `UNIT_STATUS=inferred` とし、推定の根拠を `DESCRIPTION` に記載します。
 
 設定した情報は検査レポートと、TileJSON・区分の凡例・PMTilesの `indicator` に入ります。量、階級、区域の区別には `indicator.representation` を使います。既存の読み手に合わせて `datapng.value_kind` は `depth` または `rank` のままです。[津波・震度・河岸浸食の設定と検証結果](hazard-indicators.md)も参照してください。
 
@@ -73,7 +99,7 @@ FORCING_RAINFALL_1H_MM=163
 FORCING_SOURCE="https://www.pref.kochi.lg.jp/doc/2019102100196/file_contents/uji01_max.pdf"
 ```
 
-- 全項目が空なら従来どおりです。設定する場合は、1時間雨量の併記を表す `FORCING_RAINFALL_1H_MM` 以外を指定してください。地域名は[降雨表](../data/reference/design_rainfall.csv)の15地域から選びます。先頭の丸数字は省略できます。
+- 全項目が空なら前提降雨は記録しません。設定する場合は、1時間雨量の併記を表す `FORCING_RAINFALL_1H_MM` 以外を指定してください。地域名は[降雨表](../data/reference/design_rainfall.csv)の15地域から選びます。先頭の丸数字は省略できます。
 - `FORCING_AREA_KM2` は降雨の対象面積（km²）です。図に記載がなければ `unknown` と明示します。浸水した面積や地図の表示面積は使いません。
 - Step 1 で[国交省の別添表](https://www.mlit.go.jp/river/shishin_guideline/pdf/shinsuisoutei_honnbun_1507.pdf)と照合します。各時間の面積方向、次に時間方向の順で一次補間し、1 km²未満・1時間未満は表の下限を使います。上限の外には外挿しません。面積不明時は全区分の上限だけと比較します。
 - 宇治川の1時間163 mmは四国南部の表の上限160 mmを超えるため、標準エラーと検査レポートに警告が出ます。処理は続き、公表値をそのまま保持します。
@@ -81,14 +107,12 @@ FORCING_SOURCE="https://www.pref.kochi.lg.jp/doc/2019102100196/file_contents/uji
 
 ## 自動判定を確認する
 
-新しい入力で属性やメッシュの判定を先に見たい場合は、次のコマンドで検査だけを実行します。
-
 ```bash
-./scripts/01_inspect.sh config/sample.conf
+conf=config/mlit.conf
+./scripts/01_inspect.sh "$conf"
 ```
 
-`output/sample/inspect/report.md` に属性名・座標系・メッシュ間隔・ズーム範囲と判定根拠が出ます。
-`auto` では次の規則を使います。
+`output/<DATASET_ID>/inspect/report.md` で件数、値域、欠損、原典の測地系、格子の間隔、ズームを確認します。標準入力では[コードと四隅の照合結果](mlit.md#検査内容)を確認します。従来の入力の `auto` は次のように動きます。
 
 - **座標系**　`SRC_SRS` は入力に埋め込まれた定義を使います。定義がない場合は配布元の仕様を確認して明示します。
 - **属性**　座標・識別子などを除いた数値列が複数なら、候補を見て `VALUE_FIELD` を指定します。既知のMAXALL形式で浸水深とそのランクが併記されているときは浸水深を優先します。文字列コードは意味を確かめ、一意に対応する数値列に変換してから指定します。
@@ -96,11 +120,16 @@ FORCING_SOURCE="https://www.pref.kochi.lg.jp/doc/2019102100196/file_contents/uji
 - **格子**　`RASTER_GRID=auto` はメートル単位の投影格子の原点と間隔を保ちます。`MESH_SIZE=auto` で判定できない場合は、一辺の長さをメートル単位で指定します。手動指定すると、元の区画と画素が一対一に対応する保証はありません。
 - **ズーム**　最小は9、最大はメッシュに近い解像度のズームに3を足した値で、上限は18です。`MIN_ZOOM` と `MAX_ZOOM` で変更できます。
 
-設定を変えずに検査後の処理へ進む場合は `./scripts/run_pipeline.sh config/sample.conf --from 2` を実行します。
-`--to` で終了ステップも指定できます。[ステップ一覧](design.md#処理の流れ)を参照してください。
+### 検査後と再実行
 
-旧版から更新した場合や、入力・格子・ズーム・係数・凡例を変えた場合は、`--from` を外して最初から実行します。
-`RESUME=true` は、同じ入力と設定で中断したタイル生成を再開するときだけ指定します。
+| 状況 | 実行方法 |
+|---|---|
+| 検査直後に同じ入力・設定でタイルまで作る | `./scripts/run_pipeline.sh "$conf" --from 2` |
+| [途中の結果](design.md#処理の流れ)を確認する | 例として `./scripts/run_pipeline.sh "$conf" --to 3` でラスタライズまで実行 |
+| 版・原典・指標・格子・ズーム・凡例・係数を変えた | `./scripts/run_pipeline.sh "$conf"` で検査から再実行 |
+| タイル生成中に中断し、入力と設定が同一 | 設定で一時的に `RESUME=true` とし、`--from 4` で再開。その後は既定の `false` に戻す |
+
+標準入力のStep 2は検査時に作った `inspect/mlit.gpkg` を使います。同じパスの原典を差し替えても、途中からの再実行では新しい内容を読みません。
 
 ## 地図で見る
 
@@ -111,12 +140,15 @@ FORCING_SOURCE="https://www.pref.kochi.lg.jp/doc/2019102100196/file_contents/uji
 ./scripts/serve.sh
 ```
 
-[ローカル地図](http://127.0.0.1:8080/)でレイヤーを選んで「この範囲へ」を押し、地図をクリックします。
-`serve.sh` は `output/` の各タイルセットを可逆WebPのPMTilesにまとめ、全画素を元PNGと照合してから配信します。別のポートを使う場合は `./scripts/serve.sh 9000` のように指定します。
+[ローカル地図](http://127.0.0.1:8080/)でレイヤーを選んで「この範囲へ」を押し、地図をクリックします。別のポートを使う場合は `./scripts/serve.sh 9000` のように指定します。
 
-- 変換せずに作成済みの `_site/` を再表示するには `(cd viewer && npm run preview -- --outDir ../_site --port 8080)` を実行します。
-- 変換前のXYZタイルを確認するには `(cd viewer && npm run dev)` で[開発用の地図](http://localhost:8000/)を開きます。
-- PMTilesだけを作成する場合は `python3 tools/pack_pmtiles.py output _site` を実行します。`_site/<DATASET_ID>.pmtiles` と `_site/datasets.json` が生成されます。
+| 目的 | コマンド |
+|---|---|
+| XYZのまま[開発用の地図](http://localhost:8000/)を表示 | `(cd viewer && npm run dev)` |
+| PMTilesとデータセット一覧だけを作成 | `python3 tools/pack_pmtiles.py output _site` |
+| すでにビューワを含む `_site/` を再表示 | `(cd viewer && npm run preview -- --outDir ../_site --port 8080)` |
+
+`serve.sh` は `_site/` にビューワ、`datasets.json`、`<DATASET_ID>.pmtiles` を作り直します。生成物専用の場所として使ってください。`output/` の検証用レイヤーもローカル一覧に入ります。[公開デモの収録対象](deployment.md)は別途指定します。
 
 URLに `?layer=データセットID` を付けると、指定したレイヤーだけを表示して開けます。ローカルで名古屋市の[浸水深](http://127.0.0.1:8080/?layer=nagoya-depth-palette)・[浸水継続時間](http://127.0.0.1:8080/?layer=nagoya-duration-palette)を開くには、対応するタイルを先に生成してください。指定がない場合や該当するIDがない場合は先頭のレイヤーを表示します。
 

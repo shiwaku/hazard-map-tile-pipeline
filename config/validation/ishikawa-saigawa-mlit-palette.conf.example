@@ -1,0 +1,7 @@
+# 標準入力で生成した1 mm刻みの数値レイヤーと同じ格子で区分を比較する。
+# 原典の丸めた四隅を使う公開用の設定とは別のIDに出力する。
+source "$REPO_ROOT/config/ishikawa-saigawa-palette.conf.example"
+MLIT_FILE="MAXALL.SHP"
+DATASET_ID="ishikawa-saigawa-mlit-palette"
+DATASET_NAME="石川県 犀川 浸水深（標準メッシュ・区分・検証用）"
+DESCRIPTION="メッシュコードから復元した位置で、原値を8区分に分類した比較用レイヤー。"

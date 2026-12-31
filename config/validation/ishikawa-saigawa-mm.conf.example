@@ -1,5 +1,7 @@
 # 同じ犀川の原値を 1 mm 刻みで保持し、区分の境界で 1 cm 刻みと比較する。
 source "$REPO_ROOT/config/ishikawa-saigawa-numeric.conf.example"
+# ガイドラインの最大包絡メッシュを読み、原典の JGD2000 を保持して互換入力として検証する。
+MLIT_FILE="MAXALL.SHP"
 DATASET_ID="ishikawa-saigawa-mm"
 DATASET_NAME="石川県 犀川 浸水深（1 mm刻み・検証用）"
 NUM_FACTOR=0.001

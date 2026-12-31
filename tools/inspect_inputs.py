@@ -21,10 +21,12 @@ import os
 import re
 import sqlite3
 import sys
+import tempfile
 from collections import Counter
 from itertools import pairwise
 from statistics import median
 
+import mlit_input
 import rankdef
 from design_rainfall import SOURCE as RAINFALL_SOURCE
 from design_rainfall import check_forcing
@@ -325,7 +327,7 @@ class CategoryIndex:
 
 def inspect_file(path, value_field=None, value_kind=None, sample_limit=200000,
                  *, src_srs="auto", auto_grid=True, tile_type="auto", legend=None,
-                 factor=0.01, offset=0.0, categories=None):
+                 factor=0.01, offset=0.0, categories=None, division=None):
     ds = ogr.Open(path)
     if ds is None:
         raise SystemExit(f"開けない: {path}")
@@ -364,8 +366,15 @@ def inspect_file(path, value_field=None, value_kind=None, sample_limit=200000,
         "wkt": srs.ExportToWkt() if not srs.GetAuthorityCode(None) else None,
     }
     raw_extent = layer.GetExtent()
-    mesh_raw = detect_mesh(layer, projected=not geographic)
-    matched = match_mesh(*mesh_raw[:2], geographic) if mesh_raw else None
+    if division:
+        # 検査済みの地域メッシュは一つだけでも格子幅が確定する。
+        side = 1000 / division
+        mesh_raw = (1 / (80 * division), 1 / (120 * division), layer.GetFeatureCount())
+        matched = {"name": f"約{side:g}mメッシュ", "side_m": side,
+                   "lat_sec": 30 / division, "lon_sec": 45 / division}
+    else:
+        mesh_raw = detect_mesh(layer, projected=not geographic)
+        matched = match_mesh(*mesh_raw[:2], geographic) if mesh_raw else None
     verify = auto_grid and not geographic
     if verify and not matched:
         raise SystemExit(f"投影格子の間隔を特定できない。MESH_SIZE を明示すること。{path}")
@@ -488,8 +497,22 @@ def build_report(result):
     a(f"# 入力検査レポート: {result['dataset_id']}")
     a("")
     a(f"- 入力ディレクトリ: `{result['src_dir']}`")
-    a(f"- ファイル数: {len(result['files'])}")
+    inputs = result["mlit"]["counts"] if "mlit" in result else result["files"]
+    a(f"- ファイル数: {len(inputs)}")
     a("")
+    if info := result.get("mlit"):
+        a(f"## 電子化ガイドライン 第{info['guideline']}版に基づく入力検査")
+        a("")
+        a(f"- {info['hazard']}　{info['role']}　{info['field']} {info['unit']}")
+        a(f"- 3次メッシュの {info['division']} 分割。全件で四隅とコードを照合し、重複なし。")
+        for path, count in info["counts"].items():
+            a(f"- `{path}`　{count:,} 件")
+        if meta := info["metadata"]:
+            a(f"- 配布情報　`{meta['path']}`　" +
+              "、".join(f"{k}={v}" for k, v in meta.items() if k != "path"))
+        for note in info["notes"]:
+            a(f"- 注意　{note}")
+        a("")
     a("## 判定結果")
     a("")
     a("| 項目 | 値 | 根拠 |")
@@ -504,7 +527,8 @@ def build_report(result):
     source = result["files"][0]["crs"]
     source_label = source["name"] if source["wkt"] else d["srs"]
     a(f"| 入力 CRS | {source_label} | {d['srs_reason']} |")
-    grid = "元の投影座標でラスタライズ" if d["grid_bounds"] else "経緯度格子でラスタライズ"
+    geographic_grid = d["grid_srs"] == "EPSG:4326"
+    grid = "経緯度格子でラスタライズ" if geographic_grid else "元の投影座標でラスタライズ"
     grid_label = source_label if d["grid_srs"] == d["srs"] else d["grid_srs"]
     a(f"| 変換用 CRS | {grid_label} | {grid} |")
     a("")
@@ -553,7 +577,7 @@ def build_report(result):
     a("")
     step = d["grid_step"]
     dims = d["grid_size"]
-    unit = "m" if d["grid_bounds"] else "度"
+    unit = "度" if geographic_grid else "m"
     gen = result["generation"]
     a(f"- ラスタライズ間隔　{step[0]:.10g} × {step[1]:.10g} {unit}")
     a(f"- 拡大前の想定画素数　{dims[0]:,} × {dims[1]:,} px")
@@ -571,10 +595,11 @@ def build_report(result):
     a(f"※ 計算基準緯度: {d['center_lat']:.4f}°（データ範囲の中心）")
     a("")
 
-    a("## ファイル別")
+    a("## 正規化したメッシュ" if result.get("mlit") else "## ファイル別")
     a("")
     for f in result["files"]:
-        a(f"### `{os.path.relpath(f['path'], result['src_dir'])}`")
+        display = "inspect/mlit.gpkg" if result.get("mlit") else os.path.relpath(f['path'], result['src_dir'])
+        a(f"### `{display}`")
         a("")
         a(f"- レイヤ: `{f['layer']}` / {f['geometry_type']} / {f['feature_count']} フィーチャ")
         crs = f["crs"]
@@ -621,13 +646,15 @@ def main(argv=None):
     ap.add_argument("src_dir")
     ap.add_argument("--dataset-id", required=True)
     ap.add_argument("--pattern", default=None, help="ファイル名に含まれる文字列で絞り込む")
+    ap.add_argument("--mlit-file", help="電子化ガイドラインの原典。入力フォルダからの相対パス")
+    ap.add_argument("--src-encoding", default="auto")
     ap.add_argument("--value-field", default="auto")
     ap.add_argument("--value-kind", default="auto", choices=["auto", "rank", "depth", "quantity", "category"])
     ap.add_argument("--tile-type", default="auto", choices=["auto", "palette", "numeric"])
     ap.add_argument("--rankdef")
-    ap.add_argument("--factor", type=float, default=0.01)
+    ap.add_argument("--factor", type=float)
     ap.add_argument("--offset", type=float, default=0)
-    ap.add_argument("--unit", default="m")
+    ap.add_argument("--unit")
     ap.add_argument("--indicator", nargs=7, metavar=("HAZARD", "NAME", "BASIS", "TIME",
                                                      "EDITION", "SOURCE", "SCENARIO"))
     ap.add_argument("--upscale", type=int, default=2)
@@ -644,6 +671,14 @@ def main(argv=None):
                                                     "MM", "SOURCE", "MM_1H"))
     ap.add_argument("-o", "--outdir", required=True)
     a = ap.parse_args(argv)
+    if a.mlit_file:
+        os.makedirs(a.outdir, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=a.outdir) as stage:
+            return run_inspection(a, stage)
+    return run_inspection(a)
+
+
+def run_inspection(a, stage=None):
 
     try:
         forcing, warnings = check_forcing(*a.forcing) if a.forcing else (None, [])
@@ -652,21 +687,31 @@ def main(argv=None):
     for warning in warnings:
         print(f"警告: {warning}", file=sys.stderr)
 
-    paths = list_inputs(a.src_dir, a.pattern)
-    if not paths:
-        raise SystemExit(f"入力が見つからない: {a.src_dir} (pattern={a.pattern})")
-
+    mlit = None
     categories = CategoryIndex() if a.value_kind == "category" else None
     try:
         legend = rankdef.load(a.rankdef) if a.rankdef else None
+        if a.mlit_file:
+            requested = a.value_field
+            path, mlit = mlit_input.inspect_source(a, legend, stage)
+            mlit["requested_field"] = requested
+            paths = [path]
+        else:
+            paths = list_inputs(a.src_dir, a.pattern)
+            if not paths:
+                raise SystemExit(f"入力が見つからない: {a.src_dir} (pattern={a.pattern})")
+            if a.factor is None:
+                a.factor = 0.01
+            if a.unit is None:
+                a.unit = "m"
         if legend and legend.kind == "category" and categories is None:
             raise ValueError("順序のない区域区分の凡例には VALUE_KIND=category を指定してください")
         files = [inspect_file(p, a.value_field, a.value_kind, src_srs=a.srs,
                               auto_grid=a.raster_grid == "auto" and a.mesh_size == "auto",
                               tile_type=a.tile_type, legend=legend, factor=a.factor, offset=a.offset,
-                              categories=categories)
+                              categories=categories, division=mlit and mlit["division"])
                  for p in paths]
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, RuntimeError, LookupError) as exc:
         raise SystemExit(f"入力検査で変換を中止しました。{exc}") from exc
     finally:
         if categories is not None:
@@ -815,6 +860,16 @@ def main(argv=None):
         width = round((grid_bounds[2] - grid_bounds[0]) / mesh_side_m)
         height = round((grid_bounds[3] - grid_bounds[1]) / mesh_side_m)
         spacing = [mesh_side_m, mesh_side_m]
+    elif mlit:
+        # 検査済みの境界は地域メッシュの整数格子。-tap で端数を外側に
+        # 丸め直すと、割り算の誤差だけで空の行・列が追加されることがある。
+        spacing = [lon_step, lat_step]
+        limits = [minx / lon_step, miny / lat_step, maxx / lon_step, maxy / lat_step]
+        if any(abs(v - round(v)) > 1e-7 for v in limits):
+            raise SystemExit("座標変換後の境界が地域メッシュに一致しません。測地系を確認してください")
+        left, bottom, right, top = map(round, limits)
+        width, height = right - left, top - bottom
+        grid_bounds = [left * lon_step, bottom * lat_step, right * lon_step, top * lat_step]
     else:
         width = math.ceil(maxx / lon_step) - math.floor(minx / lon_step)
         height = math.ceil(maxy / lat_step) - math.floor(miny / lat_step)
@@ -873,6 +928,17 @@ def main(argv=None):
         },
     }
 
+    if mlit:
+        result["mlit"] = mlit
+        d = result["decisions"]
+        d.update(num_factor=a.factor, num_unit=a.unit, num_offset=a.offset,
+                 mesh_reason="電子化ガイドライン共通編 表9〜11のメッシュコードと四隅を全件照合",
+                 value_field_reason=f"{mlit['role']} の {mlit['field']} を選択",
+                 value_kind_reason="電子化ガイドラインの指標に基づいて決定",
+                 srs_reason="電子化ガイドラインの入力検査結果（測地系の注意は上記参照）")
+        final = os.path.join(a.outdir, "mlit.gpkg")
+        os.replace(paths[0], final)
+        files[0]["path"] = final
     result["generation"] = {
         "gdal": gdal.VersionInfo("RELEASE_NAME"), "tiler": "gdal raster tile", "legacy": False,
         "upscale": a.upscale, "resampling": "nearest", "overview_resampling": "nearest",

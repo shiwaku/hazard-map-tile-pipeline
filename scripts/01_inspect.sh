@@ -8,7 +8,7 @@ load_config "${1:-}"
 require_python_gdal
 
 [[ -d "$SRC_DIR" ]] || die "入力ディレクトリが無い: $SRC_DIR"
-resolve_src_encoding
+[[ -n "$MLIT_FILE" ]] || resolve_src_encoding
 mkdir -p "$INSPECT_DIR"
 
 args=(
@@ -18,7 +18,7 @@ args=(
   --value-kind "$VALUE_KIND"
   --tile-type "$TILE_TYPE"
   --rankdef "$RANK_DEF"
-  --factor "$NUM_FACTOR" --offset "$NUM_OFFSET" --unit "$NUM_UNIT"
+  --offset "$NUM_OFFSET"
   --indicator "$HAZARD_TYPE" "$INDICATOR_NAME" "$UNIT_STATUS" "$TIME_REFERENCE"
               "$DATA_VERSION" "$INDICATOR_SOURCE" "$SCENARIO"
   --upscale "$UPSCALE" --resampling "$TILE_RESAMPLING"
@@ -34,6 +34,9 @@ args=(
   -o "$INSPECT_DIR"
 )
 [[ -n "$SRC_PATTERN" ]] && args+=(--pattern "$SRC_PATTERN")
+[[ "$NUM_FACTOR" != auto ]] && args+=(--factor "$NUM_FACTOR")
+[[ "$NUM_UNIT" != auto ]] && args+=(--unit "$NUM_UNIT")
+[[ -n "$MLIT_FILE" ]] && args+=(--mlit-file "$MLIT_FILE" --src-encoding "$SRC_ENCODING")
 
 python3 "$TOOLS_DIR/inspect_inputs.py" "${args[@]}"
 
