@@ -1,6 +1,8 @@
 """Pages の公開対象とハッシュを、ダウンロードや実データ生成なしで検査する。"""
 
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -52,6 +54,24 @@ class PagesTiles(unittest.TestCase):
         for name in config["layers"]:
             self.assertIn(name, specs)
             self.assertTrue((ROOT / "config" / f"{name}.conf.example").is_file(), name)
+
+    def test_public_demo_links(self):
+        # GitHub は改名前のリポジトリURLを転送するが、Pages の旧パスは404になる。
+        owner, _, repo = os.environ.get("GITHUB_REPOSITORY", "").partition("/")
+        slug = repo if owner == "shiwaku" else "hazardmap-tile-pipeline"
+        demo = f"https://shiwaku.github.io/{slug}/"
+        config = tiles.read_json(tiles.CONFIG)
+        layer_links = {demo + f"?layer={name}" for name in config["layers"]}
+        allowed = layer_links | {demo, demo + tiles.INDEX}
+        allowed.update(demo + f"{name}.pmtiles" for name in config["layers"])
+        for name in ("README.md", "data/README.md", "docs/README.md", "docs/deployment.md", "docs/design.md"):
+            with self.subTest(document=name):
+                doc = (ROOT / name).read_text(encoding="utf-8")
+                links = set(re.findall(r"https://shiwaku\.github\.io/hazard[^)\s]+", doc))
+                self.assertFalse(links - allowed, f"{name} の公開URLを確認してください。")
+                if name == "README.md":
+                    self.assertIn(demo, links)
+                    self.assertEqual({link for link in links if "?layer=" in link}, layer_links)
 
     def test_reject_swaps_before_pinning(self):
         original = self.root / "pin.json"

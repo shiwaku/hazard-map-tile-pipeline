@@ -166,7 +166,7 @@ MapLibre GL JS でレイヤーを表示し、クリック時には該当する�
 `_site/` には `inspect/` や `work/` を含めません。公開先を別に用意する場合は、ビューワ、一覧、対象PMTilesを同じ階層に置きます。例えば公開デモの1ファイルの先頭だけを要求し、応答が `206 Partial Content` で `Content-Range` が要求範囲と一致するかを確認できます。
 
 ```bash
-curl -sS -D - -o /dev/null -r 0-15 https://shiwaku.github.io/hazard-map-tile-pipeline/ksj-flood-ujigawa.pmtiles
+curl -sS -D - -o /dev/null -r 0-15 https://shiwaku.github.io/hazardmap-tile-pipeline/ksj-flood-ujigawa.pmtiles
 ```
 
 GitHub Pagesは[公開手順](deployment.md)で指定したReleaseのファイルを使います。ローカルで生成した全レイヤーが自動で公開されることはありません。

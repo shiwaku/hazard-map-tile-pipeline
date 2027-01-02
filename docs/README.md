@@ -1,6 +1,6 @@
 # 目的別ガイド
 
-[プロジェクト概要と実行環境](../README.md)　[公開デモ](https://shiwaku.github.io/hazard-map-tile-pipeline/)　[原典の出典](../data/README.md)
+[プロジェクト概要と実行環境](../README.md)　[公開デモ](https://shiwaku.github.io/hazardmap-tile-pipeline/)　[原典の出典](../data/README.md)
 
 ## データを選ぶ
 

@@ -6,6 +6,11 @@ on:
     paths:
       - 'viewer/**'
       - '!viewer/**/*.md'
+      - 'README.md'
+      - 'data/README.md'
+      - 'docs/README.md'
+      - 'docs/deployment.md'
+      - 'docs/design.md'
       - 'tests/viewer.test.mjs'
       - 'tests/test_pages_tiles.py'
       - 'tools/value_checks.py'

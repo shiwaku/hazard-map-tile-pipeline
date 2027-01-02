@@ -1,12 +1,12 @@
 # 公開デモの更新と復旧
 
-[公開デモ](https://shiwaku.github.io/hazard-map-tile-pipeline/)のタイルは**データ更新時に手元で生成・検証**します。GitHub ActionsはPRの回帰テストと、検証済みデータを使ったPagesの更新を担当します。
+[公開デモ](https://shiwaku.github.io/hazardmap-tile-pipeline/)のタイルは**データ更新時に手元で生成・検証**します。GitHub ActionsはPRの回帰テストと、検証済みデータを使ったPagesの更新を担当します。
 
 | 場所 | 保管・配信するもの |
 |---|---|
 | Gitリポジトリ | コード、設定例、[公開対象のID・順序、タグ、SHA-256](../config/pages-tiles.json) |
 | [GitHub Releases](https://github.com/shiwaku/hazard-map-tile-pipeline/releases) | 版ごとの `datasets.json` と `<ID>.pmtiles`。元データ・XYZ・ビューワ本体は添付しません |
-| GitHub Pages | ビューワ、[データセット一覧](https://shiwaku.github.io/hazard-map-tile-pipeline/datasets.json)、各PMTiles。地図は同じ配信元にHTTP Rangeで必要な範囲を要求します |
+| GitHub Pages | ビューワ、[データセット一覧](https://shiwaku.github.io/hazardmap-tile-pipeline/datasets.json)、各PMTiles。地図は同じ配信元にHTTP Rangeで必要な範囲を要求します |
 
 [初回の公開版](https://github.com/shiwaku/hazard-map-tile-pipeline/releases/tag/tiles-2026-12-30.1)は洪水8レイヤーです。PMTilesの合計は107,209,816バイト、一覧を含む9ファイルの合計は107,236,676バイトです。最大の1ファイルは名古屋市の浸水深の数値レイヤーで81,616,151バイトです。
 
@@ -14,7 +14,8 @@
 
 | 変更 | PRで動く処理 | mainへのマージ後 |
 |---|---|---|
-| Markdownのみ | なし | 公開内容は変わりません |
+| 公開リンクを掲載するREADME（ルート・`data`・`docs`）、`docs/deployment.md`、`docs/design.md` | Pagesでリンクと公開設定を照合し、ビューワをテスト・ビルド | 公開内容は変わりません |
+| 上記以外のMarkdownのみ | なし | 公開内容は変わりません |
 | 読み込み、変換、入力設定、凡例 | [Pipeline tests](../.github/workflows/pipeline.yml)で合成データと同梱の参照表を検査 | 公開データはそのままです |
 | ビューワ、配信処理、公開設定 | [Pages](../.github/workflows/pages.yml)で設定・地点照会のテストとビルド | 指定版を取得・検証し、Pagesを更新します |
 | 公開対象の入れ替え | 先に手元で生成し、Releaseを作成。公開設定をPRに含める | 公開設定のマージ後に版が切り替わります |
