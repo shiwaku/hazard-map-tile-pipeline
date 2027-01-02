@@ -8,7 +8,7 @@
 //   * 凡例はPMTilesのメタデータまたはXYZに付属の legend.json から読む
 //   * 値の取得はベクトルの属性参照ではなく、タイル画素の読み取りで行う
 //
-// データセット一覧は datasets.jsonから取る。
+// データセット一覧は datasets.json から取る。
 
 import type { RasterLayerSpecification } from 'maplibre-gl'
 import { PMTiles } from 'pmtiles'
@@ -177,24 +177,17 @@ export interface LegendSwatch {
   label: string
 }
 
-const rgbCss = (it: LegendItem): string => `rgb(${it.r},${it.g},${it.b})`
+const rgbCss = (it: LegendItem): string => `rgb(${Number(it.r)},${Number(it.g)},${Number(it.b)})`
 
 /**
  * パネルに出す凡例。
  * パレットPNGは legend.json をそのまま並べる。
  * 数値PNGは色を持たないので、値域を段階に割った擬似カラーバーの代わりに
- * 「復号式と値域」をテキストで示す（main.ts 側で扱う）。
+ * 「復号式と値域」をテキストで示す（panel.ts 側で扱う）。
  */
 export function legendFor(def: DatasetDef): LegendSwatch[] {
   if (!def.legend) return []
   return def.legend.items.map((it) => ({ color: rgbCss(it), label: it.title }))
-}
-
-/** レイヤートグルの代表色。 */
-export function dotColor(def: DatasetDef): string {
-  const items = legendFor(def)
-  if (items.length) return items[Math.floor(items.length / 2)].color
-  return 'rgba(120,160,220,0.9)'
 }
 
 // ---- 画素からの値取得 ----
@@ -224,25 +217,12 @@ export interface PixelHit {
   missing?: boolean
 }
 
-const imgCache = new Map<string, Promise<HTMLImageElement | null>>()
-
-function loadImage(url: string): Promise<HTMLImageElement | null> {
-  const cached = imgCache.get(url)
-  if (cached) return cached
-  const p = new Promise<HTMLImageElement | null>((resolve) => {
-    const img = new Image()
-    img.crossOrigin = 'anonymous'
-    img.onload = () => resolve(img)
-    img.onerror = () => resolve(null)
-    img.src = url
-  })
-  imgCache.set(url, p)
-  // キャッシュが無限に増えないよう、ある程度で古いものを捨てる
-  if (imgCache.size > 200) {
-    const first = imgCache.keys().next().value
-    if (first !== undefined) imgCache.delete(first)
-  }
-  return p
+// 地点照会では画像要素の onerror だけでは区別できない、未収録と通信失敗を分ける。
+async function xyzTile(url: string): Promise<Blob | null> {
+  const res = await fetch(url)
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error(`XYZ タイルの取得に失敗（HTTP ${res.status}）`)
+  return res.blob()
 }
 
 /** 縮小した画素の代表値を避け、表示倍率にかかわらず最大ズームで照会する。 */
@@ -258,29 +238,24 @@ export async function readPixel(
   const i = Math.min(255, Math.floor((p.x - x) * 256))
   const j = Math.min(255, Math.floor((p.y - y) * 256))
   const missing = { z, x, y, i, j, r: 0, g: 0, b: 0, a: 0, missing: true }
-  let img: HTMLImageElement | ImageBitmap
-  if (def.archive) {
-    try {
+  let img: ImageBitmap
+  try {
+    let image: Blob
+    if (def.archive) {
       const tile = await def.archive.getZxy(z, x, y)
       if (!tile) return missing
-      // RGBはデータ。表示用の色空間変換をせず、最大ズームのWebPを直接読む。
-      img = await createImageBitmap(new Blob([tile.data], { type: 'image/webp' }), {
-        colorSpaceConversion: 'none',
-        premultiplyAlpha: 'none',
-      })
-    } catch (err) {
-      // Range非対応や通信失敗を「浸水なし」と表示しない。
-      console.warn('PMTilesの取得・復号に失敗しました', err)
-      return null
+      image = new Blob([tile.data], { type: 'image/webp' })
+    } else {
+      const url = def.tileUrl.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y))
+      const tile = await xyzTile(url)
+      if (!tile) return missing
+      image = tile
     }
-  } else {
-    const url = def.tileUrl
-      .replace('{z}', String(z))
-      .replace('{x}', String(x))
-      .replace('{y}', String(y))
-    const image = await loadImage(url)
-    if (!image) return missing
-    img = image
+    // RGBはデータ。表示用の色空間変換をせず、最大ズームの原画像を直接読む。
+    img = await createImageBitmap(image, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
+  } catch (err) {
+    console.warn('タイルの取得・復号に失敗しました', err)
+    return null
   }
 
   try {
@@ -293,7 +268,7 @@ export async function readPixel(
     const d = ctx.getImageData(0, 0, 1, 1).data
     return { z, x, y, i, j, r: d[0], g: d[1], b: d[2], a: d[3] }
   } finally {
-    if ('close' in img) img.close()
+    img.close()
   }
 }
 
@@ -360,7 +335,7 @@ export function forcingMarkup(def: DatasetDef): string {
   )
 }
 
-/** クリック時のポップアップ HTML。 */
+/** 地点の詳細パネルに表示する HTML。 */
 export function popupHtml(def: DatasetDef, px: PixelHit | null): string {
   const head =
     `<div class="pp-title">${esc(def.name)}</div>` +
@@ -372,18 +347,18 @@ export function popupHtml(def: DatasetDef, px: PixelHit | null): string {
   const dp = datapngOf(def)
   const info = def.tilejson.indicator
   const rows: string[] = []
+  const details: string[] = []
   const rgba = `(${px.r}, ${px.g}, ${px.b}, ${px.a})`
 
   if (px.a === 0) {
     // 仕様: 完全に透明なピクセルは無効値
-    const meaning = info ? '値なし・範囲外' : dp.value_kind === 'rank' ? '浸水なし・範囲外' : '範囲外'
     const how = px.missing
       ? 'タイル無し（完全透明なタイルは出力されない）'
       : `不透明度 0 / RGBA ${rgba}`
     return (
       head +
       '<dl class="pp-dl"><dt>値</dt><dd><b>無効値</b></dd>' +
-      `<dt>意味</dt><dd>${meaning}</dd>` +
+      '<dt>意味</dt><dd>値なし・範囲外</dd>' +
       `<dt>根拠</dt><dd>${how}</dd>` +
       `<dt>タイル</dt><dd>ZL${px.z} / ${px.x},${px.y} / 画素 ${px.i},${px.j}</dd></dl>`
     )
@@ -395,7 +370,7 @@ export function popupHtml(def: DatasetDef, px: PixelHit | null): string {
     title = [formatNumeric(v, dp.numeric), dp.numeric.unit].filter(Boolean).join(' ')
     if (info?.unit_status === 'inferred') title += '（単位は推定）'
     rows.push(`<dt>値</dt><dd><b>${esc(title)}</b></dd>`)
-    rows.push(`<dt>復号</dt><dd>f=${dp.numeric.factor} / o=${dp.numeric.offset}</dd>`)
+    details.push(`<dt>復号</dt><dd>f=${esc(String(dp.numeric.factor))} / o=${esc(String(dp.numeric.offset))}</dd>`)
   } else {
     const hit = findLegendItem(def.legend, px)
     const pv = pixelValue(px).toString(16).toUpperCase().padStart(6, '0')
@@ -407,10 +382,10 @@ export function popupHtml(def: DatasetDef, px: PixelHit | null): string {
     )
     if (hit?.rank !== undefined) {
       const key = info && info.representation !== 'quantity' ? '元コード' : 'ランク'
-      rows.push(`<dt>${key}</dt><dd>${hit.rank}</dd>`)
+      rows.push(`<dt>${key}</dt><dd>${esc(String(hit.rank))}</dd>`)
     }
     if (hit?.description) rows.push(`<dt>目安</dt><dd>${esc(hit.description)}</dd>`)
-    rows.push(`<dt>ピクセル値</dt><dd><code>${pv}</code></dd>`)
+    details.push(`<dt>ピクセル値</dt><dd><code>${pv}</code></dd>`)
   }
 
   if (info) {
@@ -418,9 +393,10 @@ export function popupHtml(def: DatasetDef, px: PixelHit | null): string {
     rows.push(`<dt>指標</dt><dd>${esc(info.name + unit)}</dd>`)
     if (info.time_reference) rows.push(`<dt>基準</dt><dd>${esc(info.time_reference)}</dd>`)
   }
-  rows.push(`<dt>RGBA</dt><dd>${rgba}</dd>`)
-  rows.push(`<dt>タイル</dt><dd>ZL${px.z} / ${px.x},${px.y} / 画素 ${px.i},${px.j}</dd>`)
-  return head + `<dl class="pp-dl">${rows.join('')}</dl>`
+  details.push(`<dt>RGBA</dt><dd>${rgba}</dd>`)
+  details.push(`<dt>タイル</dt><dd>ZL${px.z} / ${px.x},${px.y} / 画素 ${px.i},${px.j}</dd>`)
+  return head + `<dl class="pp-dl">${rows.join('')}</dl>` +
+    `<details><summary>画素とタイルの情報</summary><dl class="pp-dl">${details.join('')}</dl></details>`
 }
 
 // ---- データセット一覧の読み込み ----
@@ -451,7 +427,7 @@ export function resolveTemplate(template: string, tilejsonUrl: string): string {
 /** 公開用のPMTilesと開発用のXYZを共通のレイヤー定義にする。 */
 export async function loadDatasets(
   dataBase: string,
-  initialLayer: string | null = null,
+  initialLayer: string | string[] | null = null,
 ): Promise<DatasetDef[]> {
   const indexUrl = new URL(`${dataBase}/datasets.json`, location.href).href
   const res = await fetch(indexUrl, { cache: 'no-store' })
@@ -459,9 +435,12 @@ export async function loadDatasets(
   const index = (await res.json()) as DatasetIndex
 
   // 指定がない場合や、配信対象に含まれないIDなら先頭を表示する。
-  const selected = Math.max(0, index.datasets.findIndex((entry) => entry.id === initialLayer))
+  const selected = new Set(Array.isArray(initialLayer) ? initialLayer : [initialLayer])
+  if (index.datasets.length && !index.datasets.some(entry => selected.has(entry.id))) {
+    selected.add(index.datasets[0].id)
+  }
   const defs: DatasetDef[] = []
-  for (const [i, entry] of index.datasets.entries()) {
+  for (const entry of index.datasets) {
     if ('pmtiles' in entry) {
       const url = new URL(entry.pmtiles, indexUrl).href
       const tileUrl = `pmtiles://${url}/{z}/{x}/{y}`
@@ -473,7 +452,7 @@ export async function loadDatasets(
         archive: new PMTiles(url),
         tilejson: { ...meta, tiles: [tileUrl] },
         legend: legend ?? null,
-        on: i === selected,
+        on: selected.has(entry.id),
       })
       continue
     }
@@ -501,7 +480,7 @@ export async function loadDatasets(
       tileUrl,
       tilejson: tj,
       legend,
-      on: i === selected,
+      on: selected.has(entry.id),
     })
   }
   return defs

@@ -2,24 +2,18 @@ import maplibregl from 'maplibre-gl'
 import { Protocol } from 'pmtiles'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
+import license from '../LICENSE?raw'
 import { getBasemapStyle, type Basemap } from './basemap'
-import {
-  type DatasetDef,
-  datapngOf,
-  describe,
-  esc,
-  indicatorMarkup,
-  forcingMarkup,
-  formatNumeric,
-  legendFor,
-  loadDatasets,
-  opacityOf,
-  popupHtml,
-  rasterLayer,
-  readPixel,
-} from './layers'
+import { backgroundControl, el, initIcons } from './controls'
+import { icon } from './icons'
+import { type DatasetDef, esc, loadDatasets, popupHtml, rasterLayer, readPixel } from './layers'
+import { layerPanel, panelControl, showPage } from './panel'
 import { applyThemeAttr, initialTheme, type Theme } from './theme'
 import './style.css'
+
+initIcons()
+el('license').textContent = license
+el('build-ver').textContent = `ビルド ${__BUILD_TIME__}`
 
 // タイル成果物の置き場。dev では vite の middleware が ../output を /data に見せる。
 // 本番（serve.sh / 静的ホスティング）では index.html と同じ階層に各データセットが並ぶ。
@@ -29,7 +23,7 @@ let theme: Theme = initialTheme()
 let base: Basemap = 'pale'
 applyThemeAttr(theme)
 
-const isMobile = window.matchMedia('(max-width: 640px)').matches
+const mobile = window.matchMedia('(max-width: 760px)')
 const params = new URLSearchParams(location.search)
 const DEBUG = params.has('debug')
 // hash:true の Map は初期化直後に自分で location.hash を書く。そのため
@@ -39,7 +33,13 @@ const HAD_HASH = location.hash.length > 1
 
 // 背景の地理院地図と公開用のハザードレイヤーでPMTilesを共有する。
 const protocol = new Protocol()
-maplibregl.addProtocol('pmtiles', protocol.tile)
+maplibregl.addProtocol('pmtiles', async (request, controller) => {
+  const response = await protocol.tile(request, controller)
+  // 未収録のラスターは pmtiles 3.2 が null を返す。MapLibre 4 では null のままだと
+  // 読み込みが完了しないので、透明画素として扱われる空バッファに変換する。
+  // 通信・復号の例外はそのまま伝え、地点照会の結果にも手を加えない。
+  return response.data === null ? { ...response, data: new ArrayBuffer(0) } : response
+})
 
 const map = new maplibregl.Map({
   container: 'map',
@@ -49,21 +49,44 @@ const map = new maplibregl.Map({
   // 地図位置を URL の #ズーム/緯度/経度 に反映（共有・リロード時の位置維持）
   hash: true,
   attributionControl: false,
-  maxTileCacheSize: isMobile ? 48 : undefined,
-  pixelRatio: isMobile ? Math.min(window.devicePixelRatio || 1, 2) : undefined,
+  locale: {
+    'GeolocateControl.FindMyLocation': '現在地を表示',
+    'GeolocateControl.LocationNotAvailable': '現在地を取得できません',
+    'NavigationControl.ResetBearing': '北を上に戻す',
+    'NavigationControl.ZoomIn': '拡大',
+    'NavigationControl.ZoomOut': '縮小',
+  },
+  maxTileCacheSize: mobile.matches ? 48 : undefined,
+  pixelRatio: mobile.matches ? Math.min(window.devicePixelRatio || 1, 2) : undefined,
 })
-map.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), 'top-right')
-map.addControl(
-  new maplibregl.GeolocateControl({
-    positionOptions: { enableHighAccuracy: true },
-    trackUserLocation: true,
-    showUserLocation: true,
-  }),
-  'top-right',
-)
+map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right')
+const locate = new maplibregl.GeolocateControl({
+  positionOptions: { enableHighAccuracy: true }, trackUserLocation: true, showUserLocation: true,
+})
+map.addControl(locate, 'bottom-right')
 map.addControl(new maplibregl.ScaleControl(), 'bottom-left')
-const attribCtrl = new maplibregl.AttributionControl({ compact: true })
-map.addControl(attribCtrl)
+locate.on('error', () => notify('現在地を取得できませんでした'))
+const fit = document.createElement('button')
+fit.id = 'fit'
+fit.title = '表示中のレイヤーの範囲へ'
+fit.setAttribute('aria-label', fit.title)
+fit.innerHTML = icon('expand')
+fit.disabled = true
+fit.onclick = () => {
+  if (el('app').dataset.view === 'point') showPage('layers', !mobile.matches)
+  fitTo(visibleDatasets())
+}
+map.getContainer().querySelector('.maplibregl-ctrl-geolocate')!.parentElement!.prepend(fit)
+new ResizeObserver(() => map.resize()).observe(map.getContainer())
+
+let toastTimer = 0
+function notify(message: string) {
+  const toast = el('notice')
+  toast.textContent = message
+  toast.hidden = false
+  window.clearTimeout(toastTimer)
+  toastTimer = window.setTimeout(() => { toast.hidden = true }, 2800)
+}
 
 // ---- 診断（?debug で画面表示） ----
 const diagLog: string[] = []
@@ -79,12 +102,12 @@ function diag(msg: string): void {
 }
 function renderHud(): void {
   if (!DEBUG || !hudEl) return
-  const rows = DATASETS.map((d) => `${d.id}: ${d.on ? 'on' : 'off'}`).join('<br>')
+  const rows = DATASETS.map((d) => `${esc(d.id)}: ${d.on ? 'on' : 'off'}`).join('<br>')
   hudEl.innerHTML =
     `<b>build ${__BUILD_TIME__}</b><br>` +
-    `zoom ${map.getZoom().toFixed(1)} · mobile ${isMobile} · ctxLost ${ctxLostCount}<br>` +
+    `zoom ${map.getZoom().toFixed(1)} · mobile ${mobile.matches} · ctxLost ${ctxLostCount}<br>` +
     `<u>datasets</u><br>${rows || '(none)'}<br>` +
-    `<u>log</u><br>${diagLog.join('<br>')}`
+    `<u>log</u><br>${diagLog.map(esc).join('<br>')}`
 }
 function initHud(): void {
   if (!DEBUG) return
@@ -132,9 +155,9 @@ function ensureMarkerLayer(): void {
       type: 'circle',
       source: MARKER_SRC,
       paint: {
-        'circle-radius': 5,
-        'circle-color': 'rgba(0,0,0,0)',
-        'circle-stroke-color': 'rgba(255,200,0,1)',
+        'circle-radius': 6,
+        'circle-color': '#175ff2',
+        'circle-stroke-color': '#fff',
         'circle-stroke-width': 2.5,
       },
     })
@@ -179,182 +202,58 @@ function removeLayer(def: DatasetDef): void {
 
 /** 有効なデータセットのみを（正規 z順で）地図に載せる。無効なものはソースごと持たない。 */
 function addDataLayers(): void {
+  if (!styleReady) return
   ensureMarkerLayer()
+  setMarker(point)
   for (const def of DATASETS) {
     if (def.on) ensureLayer(def)
     else removeLayer(def)
   }
 }
 
-// ---- テーマ切替 ----
-const themeBtn = document.getElementById('theme-btn') as HTMLButtonElement
-const renderThemeBtn = (): void => {
-  themeBtn.textContent = theme === 'dark' ? '☀️' : '🌙'
-}
-// 背景スタイルを差し替える。ラスタ（写真）↔ベクタ（淡色）の切替では diff 適用が
-// 効かないため diff:false で完全に再構築し、idle を待ってデータ層を貼り直す。
-function reloadStyle(): void {
+// 背景スタイルの再読込時も、表示状態・不透明度と照会位置を復元する。
+let styleReady = map.isStyleLoaded()
+map.on('style.load', () => {
+  styleReady = true
+  addDataLayers()
+})
+function reloadStyle() {
+  styleReady = false
   map.setStyle(getBasemapStyle(base, theme), { diff: false })
-  map.once('idle', () => addDataLayers())
 }
-themeBtn.addEventListener('click', () => {
+
+const closeBackground = backgroundControl()
+const themeBtn = el('theme-btn')
+function syncTheme() {
+  const dark = theme === 'dark'
+  themeBtn.setAttribute('aria-pressed', String(dark))
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#142239' : '#ffffff')
+}
+syncTheme()
+themeBtn.onclick = () => {
   theme = theme === 'dark' ? 'light' : 'dark'
   applyThemeAttr(theme)
-  renderThemeBtn()
-  reloadStyle()
-})
-
-// ---- パネル開閉 ----
-const panel = document.getElementById('panel') as HTMLElement
-const collapseBtn = document.getElementById('collapse-btn') as HTMLButtonElement
-const renderCollapseBtn = (): void => {
-  collapseBtn.textContent = panel.classList.contains('collapsed') ? '▾' : '▴'
+  syncTheme()
+  if (base === 'pale') reloadStyle()
+  closeBackground()
 }
-collapseBtn.addEventListener('click', () => {
-  panel.classList.toggle('collapsed')
-  renderCollapseBtn()
-})
-
-// ---- レイヤートグル ----
-const layersDiv = document.getElementById('layers') as HTMLElement
-
-function legendMarkup(def: DatasetDef): string {
-  const dp = datapngOf(def)
-  if (dp.tile_type === 'numeric' && dp.numeric) {
-    const n = dp.numeric
-    const range =
-      n.value_min !== undefined && n.value_max !== undefined
-        ? `値域 ${formatNumeric(n.value_min, n)} 〜 ${formatNumeric(n.value_max, n)} ${n.unit}`
-        : n.unit ? `単位 ${n.unit}` : '単位なし'
-    return (
-      `<div class="lg-note">数値タイル（RGBから値を復元）<br>` +
-      `<code>v = ${n.factor} × (2¹⁶r' + 2⁸g + b) + ${n.offset}</code><br>${esc(range)}</div>`
-    )
-  }
-  const items = legendFor(def)
-  if (!items.length) return '<div class="lg-note">凡例情報なし</div>'
-  return items
-    .map(
-      (it) =>
-        `<span class="lg-row"><span class="lg-sw" style="background:${it.color}"></span>${esc(it.label)}</span>`,
-    )
-    .join('')
-}
-
-function buildToggles(): void {
-  layersDiv.textContent = ''
-  for (const def of DATASETS) {
-    const item = document.createElement('div')
-    item.className = 'layer-item'
-    item.dataset.key = def.id
-
-    const label = document.createElement('label')
-    label.className = 'toggle'
-
-    const input = document.createElement('input')
-    input.type = 'checkbox'
-    input.checked = def.on
-    input.addEventListener('change', () => setLayerVisible(def, input.checked))
-
-    const sw = document.createElement('span')
-    sw.className = 'switch'
-    const text = document.createElement('span')
-    text.className = 't-label'
-    text.textContent = def.name
-
-    const desc = document.createElement('div')
-    desc.className = 'layer-desc'
-    desc.hidden = true
-    desc.textContent = describe(def)
-
-    const info = document.createElement('button')
-    info.type = 'button'
-    info.className = 'info-btn'
-    info.textContent = 'i'
-    info.setAttribute('aria-label', `${def.name}の説明`)
-    info.setAttribute('aria-expanded', 'false')
-    info.addEventListener('click', (e) => {
-      // label 内のボタン。クリックが checkbox のトグルへ波及しないようにする
-      e.preventDefault()
-      e.stopPropagation()
-      const open = desc.hidden
-      desc.hidden = !open
-      info.setAttribute('aria-expanded', String(open))
-    })
-
-    label.append(input, sw, text, info)
-
-    // 不透明度スライダー
-    const opac = document.createElement('div')
-    opac.className = 'layer-opacity'
-    opac.hidden = !def.on
-    const range = document.createElement('input')
-    range.type = 'range'
-    range.min = '0'
-    range.max = '1'
-    range.step = '0.05'
-    range.value = String(opacityOf(def))
-    range.setAttribute('aria-label', `${def.name}の不透明度`)
-    const val = document.createElement('span')
-    val.className = 'op-val'
-    val.textContent = `${Math.round(opacityOf(def) * 100)}%`
-    range.addEventListener('input', () => {
-      const v = Number(range.value)
-      val.textContent = `${Math.round(v * 100)}%`
-      setLayerOpacity(def, v)
-    })
-    opac.append(range, val)
-
-    const legend = document.createElement('div')
-    legend.className = 'layer-legend'
-    legend.innerHTML = indicatorMarkup(def) + forcingMarkup(def) + legendMarkup(def)
-    legend.hidden = !def.on
-
-    // 範囲へ移動（データセットごとに対象地域が違うので必須）
-    const zoomBtn = document.createElement('button')
-    zoomBtn.type = 'button'
-    zoomBtn.className = 'mini-btn zoom-btn'
-    zoomBtn.textContent = 'この範囲へ'
-    zoomBtn.hidden = !def.on
-    zoomBtn.addEventListener('click', () => fitTo([def]))
-
-    item.append(label, desc, opac, zoomBtn, legend)
-    layersDiv.append(item)
+const bases = document.querySelectorAll<HTMLButtonElement>('[data-base]')
+for (const button of bases) {
+  button.onclick = () => {
+    closeBackground()
+    const next = button.dataset.base as Basemap
+    if (base === next) return
+    base = next
+    for (const b of bases) b.setAttribute('aria-pressed', String(b === button))
+    reloadStyle()
   }
 }
-
-function setLayerVisible(def: DatasetDef, on: boolean): void {
-  clearPointQuery()
-  def.on = on
-  if (on) ensureLayer(def)
-  else removeLayer(def)
-  const item = layersDiv.querySelector<HTMLElement>(`.layer-item[data-key="${def.id}"]`)
-  item?.querySelector<HTMLElement>('.layer-legend')?.toggleAttribute('hidden', !on)
-  item?.querySelector<HTMLElement>('.layer-opacity')?.toggleAttribute('hidden', !on)
-  item?.querySelector<HTMLElement>('.zoom-btn')?.toggleAttribute('hidden', !on)
-  renderHud()
-}
-
-function setLayerOpacity(def: DatasetDef, v: number): void {
-  def.opacity = v
-  const id = layerId(def.id)
-  if (map.getLayer(id)) map.setPaintProperty(id, 'raster-opacity', v)
-}
-
-function setAll(on: boolean): void {
-  for (const def of DATASETS) {
-    if (def.on === on) continue
-    const input = layersDiv.querySelector<HTMLInputElement>(`.layer-item[data-key="${def.id}"] input`)
-    if (input) input.checked = on
-    setLayerVisible(def, on)
-  }
-}
-;(document.getElementById('all-on') as HTMLButtonElement).addEventListener('click', () => setAll(true))
-;(document.getElementById('all-off') as HTMLButtonElement).addEventListener('click', () => setAll(false))
 
 /** 指定データセット群の範囲に地図を合わせる。 */
 function fitTo(defs: DatasetDef[]): void {
   if (!defs.length) return
+  clearPointQuery()
+  map.resize()
   const b = new maplibregl.LngLatBounds(
     [defs[0].tilejson.bounds[0], defs[0].tilejson.bounds[1]],
     [defs[0].tilejson.bounds[2], defs[0].tilejson.bounds[3]],
@@ -365,144 +264,146 @@ function fitTo(defs: DatasetDef[]): void {
   }
   // duration:0 で即時に移動する。アニメーションさせると、hash:true が初期化時に書いた
   // ハッシュの hashchange が移動中に割り込み、元の位置へ戻されることがある。
-  map.fitBounds(b, { padding: isMobile ? 24 : 64, maxZoom: 15, duration: 0 })
+  const compact = mobile.matches
+  const short = map.getContainer().clientHeight < 440
+  const padding = { top: short ? 52 : compact ? 78 : 92, bottom: short ? 20 : 44,
+    left: compact ? 18 : 48, right: compact ? 50 : 80 }
+  map.fitBounds(b, { padding, maxZoom: 15, duration: 0 })
 }
 
-// ---- 背景地図スイッチャー（右下） ----
-class BasemapControl implements maplibregl.IControl {
-  private el!: HTMLElement
-  onAdd(): HTMLElement {
-    this.el = document.createElement('div')
-    this.el.className = 'maplibregl-ctrl basemap-switch'
-    const defs: [Basemap, string][] = [
-      ['pale', '地図'],
-      ['photo', '写真'],
-    ]
-    for (const [b, label] of defs) {
-      const btn = document.createElement('button')
-      btn.type = 'button'
-      btn.textContent = label
-      btn.dataset.base = b
-      btn.setAttribute('aria-selected', String(b === base))
-      btn.addEventListener('click', () => setBase(b))
-      this.el.append(btn)
-    }
-    return this.el
-  }
-  onRemove(): void {
-    this.el.remove()
-  }
-  sync(): void {
-    for (const btn of this.el.querySelectorAll<HTMLButtonElement>('button')) {
-      btn.setAttribute('aria-selected', String(btn.dataset.base === base))
-    }
-  }
-}
-const basemapCtrl = new BasemapControl()
-map.addControl(basemapCtrl, 'bottom-right')
-
-function setBase(next: Basemap): void {
-  if (next === base) return
-  base = next
-  basemapCtrl.sync()
-  reloadStyle()
-}
-
-// ---- クリックで画素値を読む ----
-// 表示中のデータセットを最前面から順に見て、最初に「不透明な画素」が当たったものを採る。
-// どれも透明なら最前面の無効値を出す。通信失敗時は下層の値で代用しない。
-let popup: maplibregl.Popup | null = null
+// ---- 地点の照会 ----
+let point: maplibregl.LngLat | null = null
 let queryId = 0
 
-// レイヤー切り替えや再クリックで、前の吹き出しと読み込み中の照会を無効にする。
-function clearPointQuery(): void {
+function clearPointQuery() {
   queryId++
-  const old = popup
-  popup = null
-  old?.remove()
-  setMarker(null)
+  point = null
+  if (styleReady) setMarker(null)
 }
 
-map.on('click', async (e) => {
-  clearPointQuery()
-  const id = queryId
+panelControl(clearPointQuery)
+map.on('click', async event => {
+  if (mobile.matches && el('app').classList.contains('expanded') && el('app').dataset.view !== 'point') {
+    showPage('layers', false)
+    return
+  }
   const defs = visibleDatasets()
   if (!defs.length) return
-  setMarker(e.lngLat)
+  clearPointQuery()
+  const id = queryId
+  point = event.lngLat.wrap()
+  const { lng, lat } = point
+  if (styleReady) setMarker(point)
+  const content = el('point-content')
+  content.textContent = '地点の値を読み込んでいます…'
+  el('coordinates').textContent = `緯度 ${lat.toFixed(6)}　経度 ${lng.toFixed(6)}`
+  const wasHidden = el('app').classList.contains('collapsed')
+  showPage('point')
+  el('point-view').querySelector('.scroll')!.scrollTop = 0
+  if (mobile.matches || wasHidden) {
+    map.resize()
+    map.jumpTo({ center: point })
+  }
 
-  let chosen: { def: DatasetDef; px: Awaited<ReturnType<typeof readPixel>> } | null = null
-  for (const def of [...defs].reverse()) {
-    const px = await readPixel(def, e.lngLat.lng, e.lngLat.lat)
+  // 最前面の有効画素を採用する。通信失敗を下層の値で代用しない。
+  let first = ''
+  for (const def of defs.reverse()) {
+    const px = await readPixel(def, lng, lat)
     if (id !== queryId) return
-    if (!chosen) chosen = { def, px }
+    const html = popupHtml(def, px)
+    if (!first) first = html
     if (px === null || px.a !== 0) {
-      chosen = { def, px }
-      break
+      content.innerHTML = html
+      return
     }
   }
-  if (!chosen) return
-
-  const p = new maplibregl.Popup({ closeButton: true, maxWidth: '320px' })
-    .setLngLat(e.lngLat)
-    .setHTML(popupHtml(chosen.def, chosen.px))
-    .addTo(map)
-  p.on('close', () => {
-    if (popup === p) {
-      popup = null
-      setMarker(null)
-    }
-  })
-  popup = p
+  content.innerHTML = first
 })
-
-if (window.matchMedia('(hover: hover)').matches) {
-  map.on('mousemove', () => {
-    map.getCanvas().style.cursor = visibleDatasets().length ? 'crosshair' : ''
-  })
+el('copy').onclick = async () => {
+  if (!point) return
+  const coords = `${point.lat.toFixed(6)}, ${point.lng.toFixed(6)}`
+  try {
+    await navigator.clipboard.writeText(coords)
+    notify('緯度と経度をコピーしました')
+  } catch {
+    // HTTP 接続などで Clipboard API を利用できない場合も、座標は選択できる。
+    const range = document.createRange()
+    range.selectNodeContents(el('coordinates'))
+    window.getSelection()?.removeAllRanges()
+    window.getSelection()?.addRange(range)
+    notify('選択中の座標をコピーしてください')
+  }
 }
+el('center').onclick = () => {
+  if (point) map.easeTo({ center: point, duration: 250 })
+}
+
+const about = el<HTMLDialogElement>('about')
+el('info').onclick = el('source').onclick = () => {
+  const list = el('source-list')
+  list.replaceChildren()
+  for (const d of visibleDatasets()) {
+    const label = document.createElement('h4')
+    label.textContent = d.name
+    const text = document.createElement('p')
+    text.textContent = d.tilejson.attribution || '出典の記載なし'
+    const url = d.tilejson.indicator?.source
+    if (url && /^https?:\/\//i.test(url)) {
+      const link = document.createElement('a')
+      link.href = url
+      link.target = '_blank'
+      link.rel = 'noopener noreferrer'
+      link.textContent = '配布元'
+      text.append(' ', link)
+    }
+    list.append(label, text)
+  }
+  if (!list.childElementCount) list.textContent = '表示中のレイヤーはありません。'
+  about.showModal()
+  about.querySelector('.scroll')!.scrollTop = 0
+}
+el('close-about').onclick = () => about.close()
+about.onclick = event => { if (event.target === about) about.close() }
 
 // ---- 初期化 ----
-const buildEl = document.getElementById('build-ver')
-if (buildEl) buildEl.textContent = `build: ${__BUILD_TIME__}`
-renderThemeBtn()
-if (isMobile) panel.classList.add('collapsed')
-renderCollapseBtn()
-initHud()
-
-async function init(): Promise<void> {
-  const statusEl = document.getElementById('status') as HTMLElement
-  try {
-    DATASETS = await loadDatasets(DATA_BASE, params.get('layer'))
-    for (const def of DATASETS) {
-      if (def.archive) protocol.add(def.archive)
-    }
-  } catch (err) {
-    statusEl.hidden = false
-    statusEl.innerHTML =
-      `<b>タイルセットを読み込めませんでした。</b><br>` +
-      `${(err as Error).message}<br><br>` +
-      `パイプラインを実行してから <code>./scripts/serve.sh</code> で起動してください。`
-    return
-  }
-  if (!DATASETS.length) {
-    statusEl.hidden = false
-    statusEl.innerHTML =
-      '<b>タイルセットが見つかりません。</b><br>' +
-      '<code>./scripts/run_pipeline.sh config/&lt;name&gt;.conf</code> を先に実行してください。'
-    return
-  }
-  statusEl.hidden = true
-  buildToggles()
-
-  const run = (): void => {
-    addDataLayers()
-    // URL で位置が指定されていない初回だけデータの範囲に合わせる
-    if (!HAD_HASH) fitTo(visibleDatasets())
-  }
-  if (map.isStyleLoaded()) run()
-  else map.once('load', run)
-  diag(`datasets: ${DATASETS.map((d) => d.id).join(', ')}`)
+function changeLayers() {
+  clearPointQuery()
+  addDataLayers()
+  renderHud()
+  map.getCanvas().classList.toggle('queryable', visibleDatasets().length > 0)
 }
+
+async function init() {
+  const status = el('status')
+  try {
+    DATASETS = await loadDatasets(DATA_BASE, params.getAll('layer'))
+    if (!DATASETS.length) throw new Error('表示できるレイヤーがありません。')
+  } catch (error) {
+    status.textContent = `レイヤーを読み込めませんでした。${(error as Error).message}`
+    const retry = document.createElement('button')
+    retry.className = 'text-action'
+    retry.textContent = '再試行'
+    retry.onclick = () => location.reload()
+    status.append(retry)
+    return
+  }
+  for (const d of DATASETS) if (d.archive) protocol.add(d.archive)
+  layerPanel(DATASETS, {
+    change: changeLayers,
+    fit: fitTo,
+    opacity(def, value) {
+      def.opacity = value
+      const id = layerId(def.id)
+      if (styleReady && map.getLayer(id)) map.setPaintProperty(id, 'raster-opacity', value)
+    },
+  })
+  status.hidden = true
+  el<HTMLInputElement>('search').disabled = false
+  changeLayers()
+  if (!HAD_HASH) fitTo(visibleDatasets())
+  diag(`datasets: ${DATASETS.map(d => d.id).join(', ')}`)
+}
+initHud()
 void init()
 
 // WebGL コンテキスト消失からの復帰。モバイルではメモリ逼迫時に GL コンテキストが

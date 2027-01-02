@@ -2,12 +2,12 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>ハザードマップビューワ</title>
-  <meta name="description" content="ハザードマップのPMTilesやXYZタイルを表示し、地点の値や区分を読み取るビューワ" />
+  <meta name="description" content="洪水の浸水深や浸水継続時間などを地図で表示し、地点ごとの数値や区分を確認できます。" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <meta name="theme-color" content="#2a78d6" />
-  <link rel="icon" type="image/png" href="icons/favicon-32.png" />
+  <meta name="theme-color" content="#ffffff" />
+  <link rel="icon" type="image/svg+xml" href="./mark.svg" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -15,48 +15,153 @@
   <meta name="apple-mobile-web-app-title" content="ハザードマップ" />
 </head>
 <body>
-  <div id="map"></div>
-
-  <section id="panel" class="panel" aria-label="コントロールパネル">
-    <header class="panel-head">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">🌊</span>
-        <h1>ハザードマップビューワ</h1>
+  <main id="app" data-view="layers">
+    <aside id="panel" aria-label="表示レイヤーと地点の詳細">
+      <header id="brand">
+        <img src="./mark.svg" alt="" width="39" height="39" />
+        <h1>ハザードマップビューワ<small>HAZARD MAP VIEWER</small></h1>
+        <button id="collapse" class="square quiet" data-icon="panel" aria-label="パネルを閉じる" title="パネルを閉じる"></button>
+      </header>
+      <div id="mobile-head">
+        <button id="handle" aria-label="パネルを開く" aria-expanded="false"><span></span></button>
+        <div class="mobile-row">
+          <div class="mobile-stat"><span>表示中のレイヤー</span><strong id="mobile-number">—</strong> 層</div>
+          <button id="mobile-layers" class="soft" data-icon="layers">レイヤー</button>
+          <button id="mobile-legend" class="solid" data-icon="legend">凡例</button>
+          <button id="mobile-close" class="square quiet" data-icon="close" aria-label="パネルを閉じる"></button>
+        </div>
+        <div id="mobile-current"></div>
       </div>
-      <div class="head-actions">
-        <button id="theme-btn" class="icon-btn" type="button" title="テーマ切替" aria-label="テーマ切替"></button>
-        <button id="collapse-btn" class="icon-btn" type="button" title="パネル開閉" aria-label="パネル開閉"></button>
-      </div>
-    </header>
 
-    <div id="panel-body" class="panel-body">
-      <div id="status" class="status" hidden></div>
+      <section class="page" id="layers-view" aria-label="レイヤーの選択">
+        <div class="scroll">
+          <div id="count-banner">
+            <div class="scope"><span data-icon="layers"></span>表示中のレイヤー</div>
+            <div class="numbers" aria-live="polite" aria-atomic="true">
+              <strong id="number">—</strong>層<span id="baseline"></span>
+            </div>
+          </div>
+          <div class="section-head">
+            <h2>レイヤー</h2>
+            <button class="text-action" id="all-on">すべて表示</button>
+            <button class="text-action" id="all-off">すべて解除</button>
+          </div>
+          <div id="layers"></div>
+        </div>
+        <div class="actions">
+          <button class="soft" id="reset" data-icon="reset">リセット</button>
+          <button class="solid" id="show-legend" data-icon="legend">凡例・設定</button>
+          <button class="solid" id="show-map" data-icon="map">地図を見る</button>
+        </div>
+      </section>
 
-      <div class="field">
-        <div class="field-head">
-          <span class="field-label">タイルセット</span>
-          <div class="field-actions">
-            <button id="all-on" class="mini-btn" type="button">全ON</button>
-            <button id="all-off" class="mini-btn" type="button">全OFF</button>
+      <section class="page" id="legend-view" aria-labelledby="legend-title" hidden>
+        <header class="subhead">
+          <button class="square quiet back" data-icon="back" aria-label="レイヤーに戻る"></button>
+          <h2 id="legend-title">凡例・設定</h2>
+          <button class="square quiet dismiss" data-icon="close" aria-label="閉じる"></button>
+        </header>
+        <div class="scroll">
+          <label class="field-label" for="legend-select">対象レイヤー</label>
+          <select id="legend-select"></select>
+          <label class="visibility">地図に表示<input id="legend-on" type="checkbox" /></label>
+          <div class="opacity">
+            <label for="opacity">不透明度</label>
+            <input id="opacity" type="range" min="0" max="1" step="0.05" />
+            <output id="opacity-value" for="opacity"></output>
+          </div>
+          <div id="legend-content"></div>
+        </div>
+        <div class="actions">
+          <button class="soft back" data-icon="list">レイヤー</button>
+          <button class="solid" id="go-layer" data-icon="expand">この範囲へ</button>
+        </div>
+      </section>
+
+      <section class="page" id="point-view" aria-labelledby="point-title" hidden>
+        <header class="subhead">
+          <button class="square quiet back" data-icon="back" aria-label="レイヤーに戻る"></button>
+          <h2 id="point-title">地点の詳細</h2>
+          <button class="square quiet dismiss" data-icon="close" aria-label="閉じる"></button>
+        </header>
+        <div class="scroll">
+          <div id="point-content" role="status" aria-atomic="true"></div>
+          <div id="coordinates"></div>
+        </div>
+        <div class="actions">
+          <button class="soft" id="copy" data-icon="copy">座標をコピー</button>
+          <button class="solid" id="center" data-icon="locate">中心に表示</button>
+        </div>
+      </section>
+    </aside>
+
+    <section id="stage" aria-label="地図">
+      <div id="map"></div>
+      <div id="bar">
+        <button id="restore" class="square floating" data-icon="panel" aria-label="パネルを開く" title="パネルを開く"></button>
+        <div id="finder">
+          <div class="floating" id="input-wrap">
+            <span class="magnifier" data-icon="search"></span>
+            <img class="mobile-mark" src="./mark.svg" alt="" width="31" height="31" />
+            <input id="search" type="search" disabled autocomplete="off" spellcheck="false" maxlength="100"
+              placeholder="地域名・河川名・指標で検索" aria-label="地域名・河川名・指標でレイヤーを検索"
+              role="combobox" aria-autocomplete="list" aria-controls="hits" aria-expanded="false" />
+            <kbd>/</kbd>
+            <button id="erase" class="square quiet" data-icon="close" aria-label="検索を閉じる" hidden></button>
+          </div>
+          <div class="floating" id="suggestions" hidden>
+            <div id="hits" role="listbox" aria-label="対象のレイヤー"></div>
+            <div id="search-alert" role="status"></div>
           </div>
         </div>
-        <div id="layers" class="toggles"></div>
+        <div id="tools">
+          <button class="floating" id="bases-btn" aria-controls="bases" aria-expanded="false" aria-label="背景地図">
+            <span data-icon="layers"></span><span class="tool-label">背景地図</span><span data-icon="down"></span>
+          </button>
+          <div id="bases" class="floating" hidden>
+            <button data-base="pale" aria-pressed="true" data-icon="map">淡色地図</button>
+            <button data-base="photo" aria-pressed="false" data-icon="image">航空写真</button>
+            <button id="theme-btn" aria-pressed="false" data-icon="moon">ダークモード</button>
+          </div>
+        </div>
+        <button class="square floating" data-icon="info" id="info" title="使い方と出典" aria-label="使い方と出典"></button>
       </div>
+      <div class="floating" id="status" role="status">レイヤーを読み込んでいます…</div>
+      <div class="floating" id="notice" role="status" hidden></div>
+      <div class="floating" id="empty" hidden>表示するレイヤーがありません<button class="text-action" id="empty-reset">リセット</button></div>
+      <div id="mode" class="floating" hidden>
+        <span id="mode-label"></span>
+        <button id="swap" class="text-action" hidden></button>
+      </div>
+      <div id="credits">
+        <button id="source">出典・利用条件</button>
+        <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>
+        <a href="https://maplibre.org/" target="_blank" rel="noopener">MapLibre</a>
+      </div>
+    </section>
+  </main>
 
-      <p class="hint">
-        地図をクリックすると、その地点のタイル画素から値を読み取ります。<br />
-        色分けを見るときは区分レイヤー、値を調べるときは数値レイヤーを選びます。
-      </p>
+  <dialog id="about" aria-labelledby="about-title">
+    <header>
+      <h2 id="about-title">ハザードマップビューワ</h2>
+      <button class="square quiet" data-icon="close" id="close-about" aria-label="閉じる" autofocus></button>
+    </header>
+    <div class="scroll">
+      <h3>表示と地点照会</h3>
+      <p>検索候補を選ぶと、そのレイヤーだけを表示します。重ねて見るときは一覧のチェックを使い、地域名の横の「この範囲へ」で移動します。</p>
+      <p>色分けを見るには「区分」、値を読み取るには「数値」を選びます。数値の色は値を記録するためのもので、危険度を示す配色ではありません。</p>
+      <p>地図を選ぶと、表示中の最前面から順に、最大ズームで値のある最初の画素を読み取ります。縮小した地図の色や境界と異なることがあります。「値なし・範囲外」は安全を保証する表示ではありません。</p>
+      <h3>表示中のレイヤーの出典</h3>
+      <div id="source-list"></div>
+      <h3>背景地図</h3>
+      <p>国土地理院の<a href="https://github.com/gsi-cyberjapan/optimal_bvmap" target="_blank" rel="noopener">最適化ベクトルタイルと淡色地図風スタイル</a>を使用し、ダークモードでは配色を変更しています。航空写真は<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイルの全国最新写真</a>です。</p>
+      <h3>タイルとビューワ</h3>
+      <p><a href="https://github.com/shiwaku/hazardmap-tile-pipeline" target="_blank" rel="noopener">タイル生成パイプライン</a>で、産総研の<a href="https://gsj-seamless.jp/labs/datapng/gridpngtileSpec.html" target="_blank" rel="noopener">グリッドPNGタイル</a>の仕様に沿って変換しました。</p>
+      <p><a href="https://github.com/shiwaku/hazardmap-tile-pipeline/blob/main/data/README.md" target="_blank" rel="noopener">データごとの利用条件</a>　<a href="./third-party-notices.txt" target="_blank" rel="noopener">地図とライブラリの権利表記</a></p>
+      <details><summary>ビューワのライセンス（MIT）</summary><pre id="license"></pre></details>
+      <small id="build-ver"></small>
     </div>
-
-    <footer class="panel-foot">
-      タイルは <a href="https://github.com/shiwaku/hazard-map-tile-pipeline" target="_blank" rel="noopener">hazard-map-tile-pipeline</a> で生成<br />
-      値の符号化は産総研 <a href="https://gsj-seamless.jp/labs/datapng/gridpngtileSpec.html" target="_blank" rel="noopener">グリッドPNGタイル</a><br />
-      背景: 国土地理院 最適化ベクトルタイル / 全国最新写真<br />
-      <span id="build-ver" class="build-ver"></span>
-    </footer>
-  </section>
-
+  </dialog>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

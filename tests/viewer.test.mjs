@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { layerGroups, layerLabel, pairedLayer, searchLayers } from '../viewer/src/catalog.ts'
 import { describe, forcingMarkup, formatNumeric, indicatorMarkup, loadDatasets, popupHtml, readPixel } from '../viewer/src/layers.ts'
 
 const data = {
@@ -108,23 +109,21 @@ test('標準メッシュの浸水開始時間は凡例と地点照会で同じ�
   assert.match(popupHtml(d, { ...hit, b: 2 }), /10分以上/)
 })
 
-test('地点照会は最大ズームのタイルを取得する', async () => {
-  const previous = globalThis.Image
-  let url
-  globalThis.Image = class {
-    set src(value) {
-      url = value
-      this.onerror()
-    }
-  }
-  try {
-    const result = await readPixel(data, 136.85, 35.18)
-    assert.match(url, /^\/xyz\/18\//)
-    assert.equal(result.z, 18)
-    assert.equal(result.missing, true)
-  } finally {
-    globalThis.Image = previous
-  }
+test('XYZの照会では最大ズームを取得し、404だけを未収録とする', async t => {
+  const request = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }))
+  const result = await readPixel(data, 136.85, 35.18)
+  assert.match(request.mock.calls[0].arguments[0], /^\/xyz\/18\//)
+  assert.equal(result.z, 18)
+  assert.equal(result.missing, true)
+  assert.match(popupHtml(data, result), /値なし・範囲外/)
+
+  t.mock.method(console, 'warn', () => {})
+  request.mock.mockImplementation(async () => new Response(null, { status: 503 }))
+  assert.equal(await readPixel(data, 136.85, 35.18), null)
+  request.mock.mockImplementation(async () => { throw new Error('offline') })
+  const failed = await readPixel(data, 136.85, 35.18)
+  assert.match(popupHtml(data, failed), /取得できません/)
+  assert.doesNotMatch(popupHtml(data, failed), /値なし|浸水なし/)
 })
 
 test('URLで指定したレイヤーだけを開き、未指定・未知のIDは先頭を開く', async (t) => {
@@ -146,6 +145,66 @@ test('URLで指定したレイヤーだけを開き、未指定・未知のIDは
     const active = defs.filter((d) => d.on).map((d) => d.id)
     assert.deepEqual(active, [id === 'nagoya-depth-palette' ? id : 'first'])
   }
+})
+
+test('複数のlayer指定で表示順を変えず、重複・未知のIDを除く', async t => {
+  const saved = globalThis.location
+  globalThis.location = { href: 'https://example.test/map/' }
+  t.after(() => {
+    if (saved === undefined) delete globalThis.location
+    else globalThis.location = saved
+  })
+  const datasets = ['a', 'b', 'c'].map(id => ({ id, pmtiles: id + '.pmtiles', metadata: { name: id } }))
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ datasets }))
+  for (const [keys, expected] of [[['c', 'none', 'a', 'c'], ['a', 'c']], [['none'], ['a']], [[], ['a']]]) {
+    const layers = await loadDatasets('.', keys)
+    assert.deepEqual(layers.filter(d => d.on).map(d => d.id), expected)
+  }
+})
+
+test('地域・指標・単位の抽出では、推定表記とケース名を保持し、同じ単位を重ねない', () => {
+  const river = structuredClone(data)
+  river.name = '名古屋市 浸水継続時間（分・推定）'
+  river.tilejson.indicator = { name: '浸水継続時間', hazard: '洪水', unit_status: 'inferred' }
+  river.tilejson.datapng.numeric.unit = 'min'
+  assert.deepEqual(layerLabel(river), {
+    area: '名古屋市', title: '浸水継続時間', format: '数値（分・推定）', numeric: true,
+  })
+  river.name = '名古屋市 浸水継続時間（ケース１）'
+  assert.equal(layerLabel(river).title, '浸水継続時間（ケース１）')
+  const group = layerGroups([river, data])
+  assert.deepEqual([...group.keys()], ['名古屋市', ''])
+  assert.equal(layerLabel(data).title, data.name)
+})
+
+test('レイヤーの絞り込みは全角半角・大文字小文字と複数語に対応する', () => {
+  const def = { ...data, id: 'river-a', name: '石川県 犀川 浸水深（m）' }
+  const items = [def, data]
+  assert.deepEqual(searchLayers(items, ' 犀川　数値 '), [def])
+  assert.deepEqual(searchLayers(items, 'ＲＩＶＥＲ-Ａ'), [def])
+  assert.deepEqual(searchLayers(items, '犀川 区分'), [])
+  assert.deepEqual(searchLayers(items, '  '), items)
+})
+
+test('区分と数値は同じ指標・想定条件・範囲のペアだけを切り替える', () => {
+  const n = structuredClone(data)
+  n.id = 'river-numeric'
+  n.tilejson.indicator = { name: '浸水深', hazard: '洪水', unit: 'm', scenario: '計画規模' }
+  n.tilejson.bounds = [136, 35, 137, 36]
+  const p = structuredClone(n)
+  p.id = 'river-palette'
+  p.tilejson.datapng.tile_type = 'palette'
+  assert.equal(pairedLayer(n, [n, p]), p)
+  assert.equal(pairedLayer(p, [n, p]), n)
+  for (const change of [{ name: '継続時間' }, { hazard: '津波' }, { unit: '分' },
+    { scenario: '想定最大規模' }, { time_reference: '発災から' }, { source: 'https://example.test' }]) {
+    const other = structuredClone(p)
+    Object.assign(other.tilejson.indicator, change)
+    assert.equal(pairedLayer(n, [n, other]), undefined)
+  }
+  p.tilejson.bounds[2] += .1
+  assert.equal(pairedLayer(n, [n, p]), undefined)
+  assert.equal(pairedLayer(data, [data]), undefined)
 })
 
 test('PMTilesでは最大ズームのWebPを読み、未収録と通信失敗を区別する', async (t) => {
