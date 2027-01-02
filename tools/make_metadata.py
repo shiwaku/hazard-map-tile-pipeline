@@ -16,6 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rankdef
+from value_checks import check_metadata
 
 
 def build_tilejson(inputs, tile_url, tile_format, attribution=None, name=None,
@@ -50,6 +51,10 @@ def build_tilejson(inputs, tile_url, tile_format, attribution=None, name=None,
     if source_size and d.get("representation") != "category":
         ext["mesh_side_m"] = source_size
     if numeric:
+        for field in ("factor", "offset", "unit"):
+            key = f"num_{field}"
+            if key in d and d[key] != numeric.get(field, ""):
+                raise ValueError(f"{key.upper()} が入力検査時と異なります。Step 1 から再実行してください")
         # 数値PNGタイル: v = factor * (2^16 r' + 2^8 g + b) + offset
         ext["numeric"] = {
             "factor": numeric["factor"],
@@ -74,6 +79,7 @@ def build_tilejson(inputs, tile_url, tile_format, attribution=None, name=None,
         # ローカルのパスや原典の連絡先は公開メタデータに含めない。
         tj["mlit"] = {k: inputs["mlit"][k] for k in ("guideline", "role", "field", "division", "epsg")}
     tj["datapng"] = ext
+    check_metadata(tj)
     return tj
 
 
@@ -123,12 +129,7 @@ def main(argv=None):
             if rd.unit != inputs["indicator"].get("unit", ""):
                 raise SystemExit("凡例の単位が入力検査時と異なります。Step 1 から再実行してください")
             legend["indicator"] = inputs["indicator"]
-        legend_path = os.path.join(a.outdir, "legend.json")
-        with open(legend_path, "w", encoding="utf-8") as f:
-            json.dump(legend, f, ensure_ascii=False, indent=2)
-            f.write("\n")
         legend_url = a.legend_url or "legend.json"
-        print(f"legend.json: {legend_path}")
 
     tj = build_tilejson(
         inputs,
@@ -140,6 +141,12 @@ def main(argv=None):
         numeric=numeric,
         legend_url=legend_url,
     )
+    if tile_type == "palette":
+        legend_path = os.path.join(a.outdir, "legend.json")
+        with open(legend_path, "w", encoding="utf-8") as f:
+            json.dump(legend, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        print(f"legend.json: {legend_path}")
     tj_path = os.path.join(a.outdir, "tiles.json")
     with open(tj_path, "w", encoding="utf-8") as f:
         json.dump(tj, f, ensure_ascii=False, indent=2)

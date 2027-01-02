@@ -11,7 +11,7 @@
 | 工程 | 処理 | 主な生成物 |
 |---|---|---|
 | [0 取得](../scripts/00_fetch_data.sh)（任意） | サンプルのZIPを取得して展開 | `SRC_DIR` 内の原典 |
-| [1 検査](../scripts/01_inspect.sh) | 属性・値の分布・座標系・格子・ズーム範囲を決める | `inspect/inputs.json`、`inspect/report.md`、標準入力では `inspect/mlit.gpkg` |
+| [1 検査](../scripts/01_inspect.sh) | 属性・値の分布・座標系・格子・ズーム範囲を決める | `inspect/inputs.json`、`inspect/report.md`、`inspect/pipeline.json`、標準入力では `inspect/mlit.gpkg` |
 | [2 前処理](../scripts/02_prepare.sh) | 座標系と属性を統一し、必要に応じて実数値を区分に変換 | `work/prepared.gpkg` の `_value` 列 |
 | [3 ラスタライズ](../scripts/03_rasterize.sh) | `gdal_rasterize` で画素に変換し、最近傍法で拡大 | `work/value.tif`、`work/value_hires.tif` |
 | [4 タイル生成](../scripts/04_make_tiles.sh) | 色付けまたは数値の符号化、投影格子の位置合わせ、`gdal raster tile` | `tiles/{z}/{x}/{y}.png` |
@@ -23,7 +23,7 @@
 `MLIT_FILE` を指定した場合、Step 1で次の順に処理します。
 
 1. [mlit_input.py](../tools/mlit_input.py) が原典と最も近い `METADATA.CSV` を選びます。`MAXALL_*.SHP` は6桁または8桁の分割番号に限定し、全域版、時間表、他のケースの混入を防ぎます。
-2. [mlit_tables.py](../tools/mlit_tables.py) がファイル名と水害から列、指標、単位、時間の起点を決定します。指標を変更するには `VALUE_FIELD` を指定します。浸水頻度はコード、それ以外の対象値は量です。
+2. [mlit_tables.py](../tools/mlit_tables.py) がファイル名と水害から列、指標、単位、時間の起点を決定します。指標を変更するには `VALUE_FIELD` を指定します。選択列と異なる指標名や時間の起点を設定すると停止します。浸水頻度はコード、それ以外の対象値は量です。
 3. [mlit_mesh.py](../tools/mlit_mesh.py) がコードから格子を復元し、全メッシュの四隅を照合します。SHPの座標が許容範囲内で丸められている場合も、変換にはコードから求めた位置を使います。
 4. 選択した値と形状をGeoPackageに書き、メッシュコードを主キーにします。分割ファイルをまたぐ重複もエラーになります。共通の値検査を通った結果を `inspect/mlit.gpkg` として保存し、Step 2の入力をこの1ファイルに限定します。
 
@@ -31,19 +31,28 @@
 
 `MLIT_FILE` が空なら、[入力検査](../tools/inspect_inputs.py)で対象レイヤーの属性・座標系・格子を調べます。属性の候補や種別の推定には標本を使い、出力する値の範囲や凡例との対応は全件で調べます。複数ファイルの座標系、値属性、値の種別が食い違う場合は停止します。
 
-Step 2では入力を再列挙して先頭レイヤーを読みます。`-makevalid` が失敗した場合や入力1ファイルの全件が落ちた場合は、中途半端に追記された地物が残らないようにGeoPackageを作り直し、修復を外して全体を再試行します。`category` の区域では内部重複とラスタライズ後の消失も検査します。[量・階級の重複](hazard-indicators.md#変換から照会までの受入条件)は利用側で採用条件を決めます。
+有効値に図形がない場合はファイル名、件数、地物ID（FID）の例を示して停止します。NULLと区分の透明コードは除きます。原値が0の量は有効です。
+
+全ファイルの座標系と値の種別が確定したら、SQLiteの一時ファイルに図形を格納して重なりを調べます。RTreeで候補を絞り、倍精度の外接矩形と図形の内部を順に比較します。境界を共有するだけなら通します。量・階級は原値が異なる重なり、`category` は同じコードでも内部の重なりがあれば停止します。
+
+Step 2は `inspect/inputs.json` に記録したファイルとレイヤーを検査順に読みます。SHPの文字コードはファイルごとにStep 1で決め、重なりの検査と `ogr2ogr` の変換で同じ指定を使います。数値出力はすべての入力で `_value` を実数型にそろえ、先頭の列が整数型でも後続の小数を保ちます。階級と区域のコードは整数のまま扱い、量から区分を作るときは丸める前の値で分類します。
+
+[変換結果の検査](../tools/check_prepared.py)では追加件数をファイルごとにStep 1の有効件数と照合します。行数が一致しても、修復でポリゴンが線に変わると値が消えます。そこで、追加した全件に面積のあるポリゴンが残っていることも確認します。`-makevalid` で変換や検査に失敗した場合は、GeoPackageを作り直し、修復を外して全体を再試行します。再試行にも失敗すると停止します。`category` では[ラスタライズ後の消失](hazard-indicators.md#変換から照会までの受入条件)も検査します。
 
 ### 検査から再開するときの情報
 
 | `inspect/inputs.json` のキー | 用途 |
 |---|---|
 | `files` | 座標系、属性、標本での統計、全件検査の結果。標準入力では正規化したメッシュの情報 |
-| `decisions` | 値属性と種別、格子の座標系・範囲・間隔・画素数、出力形式、ズーム。Step 2以降はここから判定結果を読む |
+| `equal_overlap_pairs` | 従来のポリゴン入力で同じ原値を持ち、内部が重なる地物の組数 |
+| `decisions` | 値属性と種別、格子の座標系・範囲・間隔・画素数、出力形式、ズーム、数値の係数・オフセット・単位。Step 2以降はここから判定結果を読む |
 | `mlit` | 標準入力だけに記録。指定した原典と列、水害、読んだファイルごとの件数、測地系、分割数、配布情報、注意事項 |
 | `indicator`、`forcing` | 指標と[前提降雨](usage.md#前提降雨を記録する)の情報。対応する設定がある場合に記録 |
 | `generation` | GDALの版、倍率、タイル生成方法と補間方法 |
 
-[共通処理](../scripts/lib/common.sh)は、標準入力の途中再開時に `SRC_DIR`、`MLIT_FILE`、`HAZARD_TYPE`、`VALUE_FIELD` を検査時の指定と照合し、決定済みの単位と係数を読みます。同じパスのファイルの差し替えや全設定の変更を検出する仕組みはありません。変更時は[Step 1から再実行](usage.md#検査後と再実行)してください。
+[再開時の照合](../tools/pipeline_state.py)にはローカルの `inspect/pipeline.json` を使います。検査条件とGDALの版、原典と凡例のSHA-256、各工程の生成物のSHA-256を記録します。SHPでは属性・座標系・文字コードを含む関連ファイル、標準入力では選択した分割ファイルと配布情報も対象です。原典や変換条件が変われば[Step 1から再実行](usage.md#検査後と再実行)します。
+
+工程をやり直すと、その工程以降の完了記録を無効にします。Step 4は旧タイルを除いてから生成中と記録し、中断時は同じ条件での再開を許します。Step 5は全PNGと参照するラスタを照合してから復号設定を書きます。完了記録のある出力ではPNG検査とPMTiles化の前にも、PNGとメタデータの追加・欠落・変更を調べます。
 
 ## 格子とズーム
 
@@ -157,7 +166,7 @@ MapLibre GL JS でレイヤーを表示し、クリック時には該当する�
 `_site/` には `inspect/` や `work/` を含めません。公開先を別に用意する場合は、ビューワ、一覧、対象PMTilesを同じ階層に置きます。例えば公開デモの1ファイルの先頭だけを要求し、応答が `206 Partial Content` で `Content-Range` が要求範囲と一致するかを確認できます。
 
 ```bash
-curl -sS -D - -o /dev/null -r 0-15 https://shiwaku.github.io/hazard-map-tile-pipeline/ksj-flood-ujigawa.pmtiles
+curl -sS -D - -o /dev/null -r 0-15 https://shiwaku.github.io/hazardmap-tile-pipeline/ksj-flood-ujigawa.pmtiles
 ```
 
 GitHub Pagesは[公開手順](deployment.md)で指定したReleaseのファイルを使います。ローカルで生成した全レイヤーが自動で公開されることはありません。

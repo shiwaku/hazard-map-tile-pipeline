@@ -47,6 +47,18 @@ class DesignRainfall(unittest.TestCase):
         _, outside = rain.check_forcing(*fields[:3], 50000, 151, fields[5])
         self.assertIn("範囲外", outside[0])
 
+    def test_scenario_compatibility(self):
+        rain.check_scenarios("想定最大規模（複数河川の重ね合わせ）", "想定 最大 規模降雨")
+        rain.check_scenarios("独自シミュレーション", "想定最大規模")
+        rain.check_scenarios("計画規模", "")
+        for layer, forcing in (("計画規模", "想定最大規模"), ("想定　最大規模（洪水）", "計画 規模降雨"),
+                               ("計画降雨（流域全体）", "想定し得る最大規模の降雨")):
+            with self.subTest(layer=layer), self.assertRaises(ValueError) as cm:
+                rain.check_scenarios(layer, forcing)
+            self.assertIn("SCENARIO=", str(cm.exception))
+            self.assertIn("FORCING_SCENARIO=", str(cm.exception))
+            self.assertIn("修正", str(cm.exception))
+
     def test_published_amount_not_replaced(self):
         forcing, notes = rain.check_forcing(
             "想定最大規模", "⑬四国南部", "24", "unknown", "1176", "https://example.org/map.pdf", "163")
@@ -62,6 +74,9 @@ class DesignRainfall(unittest.TestCase):
         meta = build_tilejson(inputs, "tiles", "png")
         self.assertEqual(meta["forcing"], forcing)
         self.assertNotIn("forcing_warnings", meta)
+        inputs["indicator"] = {"hazard": "洪水", "name": "浸水深", "scenario": "計画規模"}
+        with self.assertRaisesRegex(ValueError, "計画規模.*想定最大規模"):
+            build_tilejson(inputs, "tiles", "png")
 
 
 if __name__ == "__main__":

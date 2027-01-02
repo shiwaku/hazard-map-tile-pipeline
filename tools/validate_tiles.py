@@ -19,9 +19,14 @@ import json
 import os
 import sys
 from collections import Counter
+from functools import wraps
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from pipeline_state import check_output
+from tile_coverage import TileCoverage, known_points, png_xyz
+from value_checks import check_metadata
 
 
 def iter_tiles(tiles_dir, ext="png"):
@@ -37,12 +42,44 @@ def zoom_of(path, tiles_dir):
     return int(head) if head.isdigit() else -1
 
 
-def load_rgba(path):
-    with Image.open(path) as im:
-        return np.asarray(im.convert("RGBA"))
+def load_rgba(path, coverage=None, xyz=None):
+    with Image.open(path) as image:
+        rgba = image.convert("RGBA")
+        if coverage:
+            if image.size != (256, 256):
+                raise ValueError(f"256×256 のタイルが必要です。{path}")
+            coverage.observe(xyz, rgba)
+        return np.asarray(rgba)
 
 
-def validate_palette(tiles_dir, legend_path, ext="png", max_report=12):
+def checked_images(tiles_dir, ext, points, meta=None):
+    folder = Path(tiles_dir).resolve()
+    check_output(folder)
+    if meta is None:
+        meta = json.loads((folder / "tiles.json").read_text(encoding="utf-8"))
+    check_metadata(meta)
+    layer = folder.parent.name if folder.name == "tiles" else folder.name
+    coverage = TileCoverage(layer, meta, [*known_points(layer), *points])
+    for path in iter_tiles(folder, ext):
+        yield path, load_rgba(path, coverage, png_xyz(folder, path))
+    coverage.finish()
+
+
+def report_errors(validate):
+    """CLI と Python からの検査で同じ終了コードを返す。"""
+    @wraps(validate)
+    def run(*args, **kwargs):
+        try:
+            return validate(*args, **kwargs)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"NG: {exc}\n判定: FAIL")
+            return 1
+
+    return run
+
+
+@report_errors
+def validate_palette(tiles_dir, legend_path, ext="png", max_report=12, *, points=()):
     with open(legend_path, encoding="utf-8") as f:
         legend = json.load(f)
     items = legend["items"] if isinstance(legend, dict) else legend
@@ -54,9 +91,8 @@ def validate_palette(tiles_dir, legend_path, ext="png", max_report=12):
     seen = Counter()
     n_tiles = 0
 
-    for path in iter_tiles(tiles_dir, ext):
+    for path, a in checked_images(tiles_dir, ext, points):
         n_tiles += 1
-        a = load_rgba(path)
         alpha = a[..., 3]
         semi = np.count_nonzero((alpha != 0) & (alpha != 255))
         semi_transparent += int(semi)
@@ -104,7 +140,8 @@ def validate_palette(tiles_dir, legend_path, ext="png", max_report=12):
     return 0 if ok else 1
 
 
-def validate_numeric(tiles_dir, tilejson_path, ext="png"):
+@report_errors
+def validate_numeric(tiles_dir, tilejson_path, ext="png", *, points=()):
     with open(tilejson_path, encoding="utf-8") as f:
         tj = json.load(f)
     num = tj["datapng"]["numeric"]
@@ -117,9 +154,9 @@ def validate_numeric(tiles_dir, tilejson_path, ext="png"):
     vmin = vmax = None
     out_of_range = 0
 
-    for path in iter_tiles(tiles_dir, ext):
+    for _, a in checked_images(tiles_dir, ext, points, tj):
         n_tiles += 1
-        a = load_rgba(path).astype(np.int64)
+        a = a.astype(np.int64)
         alpha = a[..., 3]
         semi_transparent += int(np.count_nonzero((alpha != 0) & (alpha != 255)))
         valid = alpha == 255
@@ -158,19 +195,24 @@ def validate_numeric(tiles_dir, tilejson_path, ext="png"):
     return 0 if ok else 1
 
 
+@report_errors
 def main(argv=None):
     ap = argparse.ArgumentParser(description="生成タイルの仕様適合検証")
     ap.add_argument("tiles_dir")
     ap.add_argument("--ext", default="png")
+    ap.add_argument("--point", type=float, nargs=2, action="append", default=[], metavar=("LON", "LAT"),
+                    help="最大ズームで値が必要な既知の地点。複数指定可")
     a = ap.parse_args(argv)
 
     legend = os.path.join(a.tiles_dir, "legend.json")
     tilejson = os.path.join(a.tiles_dir, "tiles.json")
-    if os.path.exists(legend):
-        return validate_palette(a.tiles_dir, legend, a.ext)
-    if os.path.exists(tilejson):
-        return validate_numeric(a.tiles_dir, tilejson, a.ext)
-    raise SystemExit(f"{a.tiles_dir} に legend.json も tiles.json も無い")
+    with open(tilejson, encoding="utf-8") as f:
+        kind = json.load(f)["datapng"]["tile_type"]
+    if kind == "palette":
+        return validate_palette(a.tiles_dir, legend, a.ext, points=a.point)
+    if kind == "numeric":
+        return validate_numeric(a.tiles_dir, tilejson, a.ext, points=a.point)
+    raise ValueError(f"不明なタイル形式です。{kind}")
 
 
 if __name__ == "__main__":

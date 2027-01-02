@@ -8,8 +8,8 @@
 STEP_NAME="02_prepare"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 load_config "${1:-}"
-require_cmd ogr2ogr ogrinfo
-[[ -n "$MLIT_FILE" ]] || resolve_src_encoding
+require_cmd ogr2ogr
+pipeline_state start 2
 
 value_field="$(decision value_field)"
 value_kind="$(decision value_kind)"
@@ -37,17 +37,17 @@ if [[ "$value_kind" == "depth" && "$tile_type" == "palette" ]]; then
   value_expr="$(python3 "$TOOLS_DIR/rankdef.py" "$RANK_DEF" --emit sql --field "$value_field" \
                  | sed 's/ AS rank$/ AS _value/')"
   log "実数値 → ランク分類を適用する（$(basename "$RANK_DEF")）"
+elif [[ "$tile_type" == "numeric" ]]; then
+  # 先頭の入力が整数列でも、後続の実数を整数に切り捨てずに追記する。
+  value_expr="CAST($field AS REAL) AS _value"
 else
   value_expr="$field AS _value"
 fi
 
-feature_count() {
-  ogrinfo -so -al "$OUT_GPKG" "$LAYER" 2>/dev/null | awk '/Feature Count/{print $3}'
-}
-
 convert_one() {
-  local src="$1" layer_name="$2" makevalid="$3" first="$4"
+  local src="$1" layer_name="$2" makevalid="$3" first="$4" encoding="$5"
   local -a cmd=(ogr2ogr -f GPKG)
+  [[ -z "$encoding" ]] || cmd+=(-oo "ENCODING=$encoding")
   [[ $first -eq 1 ]] || cmd+=(-update -append)
   if [[ "$grid_srs" == "$src_srs" ]]; then
     cmd+=(-a_srs "$grid_srs")
@@ -67,61 +67,60 @@ convert_one() {
 }
 
 conversion_inputs() {
-  if [[ -n "$MLIT_FILE" ]]; then
-    # 検査したスナップショットだけを使う。MAXALL_TIME やコンターを再探索しない。
-    printf '%s\0' "$INSPECT_DIR/mlit.gpkg"
-  else
-    list_inputs "$SRC_DIR" "$SRC_PATTERN"
-  fi
+  # 検査済みの一覧（標準入力では mlit.gpkg のみ）をその順で読む。
+  # パス・レイヤー名・有効件数・文字コードを NUL 区切りで引き渡す。
+  python3 - "$INPUTS_JSON" <<'PY'
+import json, sys
+from pathlib import Path
+
+files = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))["files"]
+sys.stdout.buffer.write(b"".join(
+    value.encode("utf-8") + b"\0"
+    for item in files
+    for value in (Path(item["path"]).as_posix(), item["layer"], str(item["checked"]["valid"]), item["src_encoding"])
+))
+PY
 }
 
 # 入力をすべて 1 つの GPKG にまとめる。-makevalid の有無はデータセット全体で
 # 揃える（ファイルごとに切り替えると、失敗した append の残骸と正常分の区別が
 # つかず二重登録になりうる）。やり直すときは GPKG ごと作り直す。
 #
-# 戻り値: 0=成功 / 1=ogr2ogr が失敗 / 2=全件落ちた
+# 戻り値: 0=成功 / 1=ogr2ogr が失敗 / 2=件数・形状の照合に失敗
 convert_all() {
   local makevalid="$1"
-  local first=1 count=0 before after added src layer_name actual
+  local first=1 count=0 before=0 src layer_name expected encoding
 
   rm -f "$OUT_GPKG"
-  while IFS= read -r -d '' src; do
-    layer_name="$(basename "${src%.*}")"
-    # GPKG / GeoJSON はレイヤ名がファイル名と一致しないことがあるので実際の名前を引く
-    actual="$(ogrinfo -q "$src" 2>/dev/null | head -1 | sed 's/^[0-9]*: //; s/ (.*//')"
-    [[ -n "$actual" ]] && layer_name="$actual"
-
+  while IFS= read -r -d '' src && IFS= read -r -d '' layer_name &&
+        IFS= read -r -d '' expected && IFS= read -r -d '' encoding; do
     log "変換: $(basename "$src") (レイヤ: $layer_name)"
-    before=0
-    [[ $first -eq 0 ]] && before="$(feature_count)"
-
-    convert_one "$src" "$layer_name" "$makevalid" "$first" || return 1
-
-    after="$(feature_count)"
-    added=$(( after - before ))
-    [[ "$added" -gt 0 ]] || return 2
-
-    log "  → $added 件追加（累計 $after 件）"
+    convert_one "$src" "$layer_name" "$makevalid" "$first" "$encoding" || return 1
+    python3 "$TOOLS_DIR/check_prepared.py" "$OUT_GPKG" "$src" "$before" "$expected" || return 2
+    before=$(( before + expected ))
+    log "  → $expected 件追加（累計 $before 件）"
     first=0
     count=$(( count + 1 ))
   done < <(conversion_inputs)
 
   [[ $count -gt 0 ]] || die "入力が 1 件も無い: $SRC_DIR"
   CONVERTED_FILES=$count
+  CONVERTED_TOTAL=$before
   return 0
 }
 
-# -makevalid は無効ジオメトリを直せる一方で、全件落とすことも、例外で
-# ogr2ogr ごと落ちることもある（後者は石川県の MAXALL で実際に踏んだ。
-# 閉じていないリングが混ざっており GEOS が IllegalArgumentException を投げる）。
-# どちらの壊れ方でも -makevalid 無しに戻して通す。
+# -makevalid で件数・形状の照合に失敗した場合や、閉じていないリングなどで
+# ogr2ogr が失敗した場合は、修復を外して全ファイルを再変換する。
 rc=0
 convert_all "$MAKEVALID" || rc=$?
 if [[ $rc -ne 0 ]]; then
-  [[ "$MAKEVALID" == "true" ]] || die "ogr2ogr が失敗した（-makevalid は使っていない）: $SRC_DIR"
+  if [[ "$MAKEVALID" != "true" ]]; then
+    [[ $rc -ne 2 ]] || die "変換後の件数・形状を確認できない: $SRC_DIR"
+    die "ogr2ogr が失敗した（-makevalid は使っていない）: $SRC_DIR"
+  fi
   case $rc in
     1) warn "-makevalid で ogr2ogr が失敗した。-makevalid 無しでやり直す" ;;
-    2) warn "-makevalid で全件落ちた。-makevalid 無しでやり直す" ;;
+    2) warn "-makevalid で件数・形状の照合に失敗した。-makevalid 無しでやり直す" ;;
   esac
   rc=0
   convert_all "false" || rc=$?
@@ -129,5 +128,6 @@ if [[ $rc -ne 0 ]]; then
 fi
 
 count="$CONVERTED_FILES"
-total="$(feature_count)"
+total="$CONVERTED_TOTAL"
+pipeline_state finish 2
 log "完了: $OUT_GPKG（$count ファイル / $total フィーチャ）"

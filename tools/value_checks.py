@@ -5,6 +5,9 @@ from collections import Counter
 from struct import pack, unpack
 from urllib.parse import urlsplit
 
+from design_rainfall import check_scenarios
+from mlit_tables import ORIGINS, check_labels, field_unit, time_reference
+
 
 def indicator_metadata(hazard, name, basis, time_reference, edition, source, scenario,
                        *, representation, unit):
@@ -23,6 +26,34 @@ def indicator_metadata(hazard, name, basis, time_reference, edition, source, sce
         "source": source, "scenario": scenario,
     }
     return {k: v for k, v in fields.items() if v}
+
+
+def check_metadata(meta):
+    """検査前に作成された TileJSON や外部の PMTiles も収録前に再確認する。"""
+    info = meta.get("indicator") or {}
+    forcing = meta.get("forcing") or {}
+    if not isinstance(info, dict) or not isinstance(forcing, dict):
+        raise TypeError("indicator と forcing はオブジェクトで指定してください")
+    check_scenarios(info.get("scenario") or "", forcing.get("scenario") or "")
+    mlit = meta.get("mlit")
+    if mlit is None:
+        return
+    field = mlit.get("field") if isinstance(mlit, dict) else None
+    if not isinstance(field, str) or not field:
+        raise ValueError("標準入力の選択列 mlit.field がありません")
+    actual = meta["datapng"].get("value_field")
+    if field != actual:
+        raise ValueError(f"標準入力の選択列 {field!r} と datapng.value_field={actual!r} が一致しません")
+    hazard, name = info.get("hazard"), info.get("name")
+    if hazard not in ORIGINS or not isinstance(name, str) or not name:
+        raise ValueError(f"標準入力の選択列 {field!r} に水害と指標が必要です")
+    reference = info.get("time_reference") or ""
+    if time_reference(hazard, field) and not reference:
+        raise ValueError(f"標準入力の選択列 {field!r} に時間の基準がありません")
+    check_labels(hazard, field, name, reference)
+    unit = info.get("unit", "")
+    if unit != field_unit(field):
+        raise ValueError(f"標準入力の選択列 {field!r} の単位は {field_unit(field)!r} です。指定値 {unit!r}")
 
 
 class ValueAudit:
@@ -69,6 +100,8 @@ class ValueAudit:
                     continue
                 self.histogram[int(value)] += count
             elif self.numeric:
+                if isinstance(value, int) and float(value) != value:
+                    raise ValueError(f"結合先の実数型で正確に表せない整数です。{value}")
                 # Step 3 の Float32 と Step 4 の最近接偶数丸めを再現する。
                 if abs(value) > 3.4028234663852886e38:
                     self._invalid(value, count)

@@ -6,9 +6,20 @@ on:
     paths:
       - 'viewer/**'
       - '!viewer/**/*.md'
+      - 'README.md'
+      - 'data/README.md'
+      - 'docs/README.md'
+      - 'docs/deployment.md'
+      - 'docs/design.md'
       - 'tests/viewer.test.mjs'
       - 'tests/test_pages_tiles.py'
+      - 'tools/value_checks.py'
+      - 'tools/design_rainfall.py'
+      - 'tools/mlit_tables.py'
+      - 'tools/mlit_mesh.py'
       - 'config/pages-tiles.json'
+      - 'config/pages-layers.json'
+      - 'tools/tile_coverage.py'
       - 'tools/pages_tiles.py'
       - '.github/workflows/pages.yml'
   push:
@@ -17,6 +28,8 @@ on:
       - 'viewer/**'
       - '!viewer/**/*.md'
       - 'config/pages-tiles.json'
+      - 'config/pages-layers.json'
+      - 'tools/tile_coverage.py'
       - 'tools/pages_tiles.py'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
@@ -38,7 +51,7 @@ jobs:
           persist-credentials: false
 
       - name: 公開ファイルの設定と検査処理をテストする
-        run: python3 tests/test_pages_tiles.py -v
+        run: python3 -S tests/test_pages_tiles.py -v
 
       - uses: actions/setup-node@v7
         with:

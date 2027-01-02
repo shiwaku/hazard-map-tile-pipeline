@@ -10,22 +10,26 @@ from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 
+import numpy as np
 from osgeo import gdal, ogr
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from check_category_coverage import represented
+from check_hazard_samples import report
+from check_ujigawa import differences, expected_tile, polygon_cells
 from compare_tile_pairs import compare
 from encode_numeric import encode
 from inspect_inputs import (
     CategoryIndex,
+    PolygonIndex,
     classify_value_kind,
     inspect_file,
     pick_value_field,
 )
 from rankdef import RankDef, load
-from validate_tiles import validate_numeric, validate_palette
+from validate_tiles import main as validate_tiles
 from value_checks import ValueAudit, indicator_metadata
 
 
@@ -120,6 +124,8 @@ class IndicatorTests(unittest.TestCase):
             check.add(Counter([v]))
             with self.assertRaisesRegex(ValueError, "範囲外"):
                 check.finish()
+        with self.assertRaisesRegex(ValueError, "実数型"):
+            ValueAudit("depth", "numeric", None, 1, 2**53).add(Counter([2**53 + 1]))
         check = ValueAudit("depth", "numeric", None, 1, 0)
         check.add(Counter([-2**23, 2**23 - 1, 0]))
         self.assertEqual(check.finish()["valid"], 3)
@@ -159,6 +165,51 @@ class IndicatorTests(unittest.TestCase):
             index.add(box(.25, .25), "other", 1)
         with self.assertRaisesRegex(ValueError, "重複"):
             index.add(box(0), "first", 2)
+
+    def test_overlap_checks_interiors_not_just_bounds(self):
+        index = PolygonIndex()
+        self.addCleanup(index.close)
+        index.add(ogr.CreateGeometryFromWkt("POLYGON ((0 0,0 2,2 0,0 0))"), "input", 1, 1.50)
+        index.add(ogr.CreateGeometryFromWkt("POLYGON ((2 2,0 2,2 0,2 2))"), "input", 2, 2.50)
+        index.add(box(2), "input", 3, 2.5)
+        with self.assertRaisesRegex(ValueError, "値が競合.*1.5"):
+            index.add(box(.25, .5), "input", 4, 2.5)
+
+    def test_ujigawa_mesh_retains_parts_and_holes(self):
+        shape = ogr.CreateGeometryFromWkt(
+            "MULTIPOLYGON (((0 0,0 3,3 3,3 0,0 0),(1 1,2 1,2 2,1 2,1 1)),((4 0,5 0,5 1,4 1,4 0)))")
+        scale = np.ones(2)
+        cells = list(polygon_cells(shape, scale))
+        expected = set(np.ndindex(3, 3)) - {(1, 1)} | {(4, 0)}
+        self.assertCountEqual(cells, expected)
+        diagonal = ogr.CreateGeometryFromWkt("POLYGON ((0 0,0 2,2 2,0 0))")
+        with self.assertRaisesRegex(ValueError, "格子線"):
+            list(polygon_cells(diagonal, scale))
+
+    def test_ujigawa_compares_valid_and_transparent_pixels(self):
+        # ZL1 の北東タイルで経緯度 0〜1 度のセルに入るのは左下の画素中心だけ。
+        expected = expected_tile(np.array([[1]]), (0, 0), (1, 1), 1, 1, 0)
+        self.assertEqual(np.argwhere(expected).tolist(), [[255, 0]])
+        colors = np.array([[0, 0, 0], [1, 2, 3]])
+        rgba = np.zeros((256, 256, 4), dtype=np.uint8)
+        np.testing.assert_array_equal(differences(expected, rgba, colors), [1, 0, 0])
+        rgba[255, 0] = [1, 2, 3, 255]
+        np.testing.assert_array_equal(differences(expected, rgba, colors), [0, 0, 0])
+        rgba[255, 0] = [1, 2, 4, 255]
+        rgba[254, 0] = [1, 2, 3, 255]
+        np.testing.assert_array_equal(differences(expected, rgba, colors), [0, 1, 1])
+
+    def test_only_known_pixel_collisions_are_allowed(self):
+        values = np.array([90., 90., 90., 90.])
+        known = ((1, 2, 90),)
+        with redirect_stdout(StringIO()) as log:
+            for keys, ok in (([1, 1, 2, 3], True), ([1, 2, 3, 3], False),
+                             ([1, 1, 2, 2], False), ([1, 1, 1, 1], False)):
+                self.assertEqual(report("test", np.array(keys), values, values, 0, known), ok)
+            changed = values + 1
+            self.assertFalse(report("test", np.array([1, 1, 2, 3]), changed, changed, 0, known))
+        self.assertIn("同値 3 件", log.getvalue())
+        self.assertIn("想定外 2 件", log.getvalue())
 
     def test_nagoya_time_codes(self):
         legend = load(ROOT / "colors/nagoya-tsunami-start.json")
@@ -221,11 +272,13 @@ class IndicatorTests(unittest.TestCase):
             folder = Path(tmp)
             legend, meta = folder / "legend.json", folder / "tiles.json"
             legend.write_text(json.dumps(self.legend.legend_json()), encoding="utf-8")
-            meta.write_text(json.dumps({"datapng": {"numeric": {"factor": 1, "offset": 0}}}))
-            for i in range(2):
-                self.assertEqual(validate_numeric(tmp, meta), 1)
-                self.assertEqual(validate_palette(tmp, legend), 1)
-                Image.new("RGBA", (256, 256)).save(folder / f"{i}.png")
+            (folder / "0/0").mkdir(parents=True)
+            for _ in range(2):
+                for kind in ("numeric", "palette"):
+                    meta.write_text(json.dumps({"minzoom": 0, "maxzoom": 0, "bounds": [90, 0, 180, 66],
+                                               "datapng": {"tile_type": kind, "numeric": {"factor": 1, "offset": 0}}}))
+                    self.assertEqual(validate_tiles([tmp]), 1)
+                Image.new("RGBA", (256, 256)).save(folder / "0/0/0.png")
 
 
 if __name__ == "__main__":

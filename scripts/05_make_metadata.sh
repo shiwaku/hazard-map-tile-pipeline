@@ -6,6 +6,7 @@
 STEP_NAME="05_make_metadata"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 load_config "${1:-}"
+pipeline_state start 5
 
 [[ -d "$TILES_DIR" ]] || die "$TILES_DIR が無い。先に 04_make_tiles.sh を実行すること"
 
@@ -41,4 +42,5 @@ PY
 fi
 
 run python3 "$TOOLS_DIR/make_metadata.py" "${args[@]}"
+pipeline_state finish 5
 log "完了"

@@ -89,6 +89,10 @@ load_config() {
     [[ "$NUM_FACTOR" != auto ]] || NUM_FACTOR=0.01
     [[ "$NUM_UNIT" != auto ]] || NUM_UNIT=m
   fi
+  # 標準入力の auto 値を置き換える前に、Step 1 と同じ検査条件を保存する。
+  if [[ "${STEP_NAME:-}" =~ ^0[1-5]_ ]]; then
+    inspection_args
+  fi
   # 標準入力では解析した指標と単位を再利用する。設定の切替時に別の中間ファイルを使わない。
   if [[ "${STEP_NAME:-}" =~ ^0[2-5]_ && ( -n "$MLIT_FILE" || -f "$INSPECT_DIR/mlit.gpkg" ) ]]; then
     local resolved
@@ -117,6 +121,45 @@ PY
   mkdir -p "$OUT_DIR"
 }
 
+inspection_args() {
+  local encoding="$SRC_ENCODING"
+  if [[ -z "$MLIT_FILE" && "$encoding" == auto && -n "${SHAPE_ENCODING:-}" ]]; then
+    encoding="$SHAPE_ENCODING"
+  fi
+  INSPECT_ARGS=(
+    "$SRC_DIR"
+    --dataset-id "$DATASET_ID"
+    --src-encoding "$encoding"
+    --value-field "$VALUE_FIELD"
+    --value-kind "$VALUE_KIND"
+    --tile-type "$TILE_TYPE"
+    --rankdef "$RANK_DEF"
+    --offset "$NUM_OFFSET"
+    --indicator "$HAZARD_TYPE" "$INDICATOR_NAME" "$UNIT_STATUS" "$TIME_REFERENCE"
+                "$DATA_VERSION" "$INDICATOR_SOURCE" "$SCENARIO"
+    --upscale "$UPSCALE" --resampling "$TILE_RESAMPLING"
+    --min-zoom "$MIN_ZOOM"
+    --max-zoom "$MAX_ZOOM"
+    --max-zoom-margin "$MAX_ZOOM_MARGIN"
+    --max-zoom-cap "$MAX_ZOOM_CAP"
+    --mesh-size "$MESH_SIZE"
+    --srs "$SRC_SRS"
+    --raster-grid "$RASTER_GRID"
+    --forcing "$FORCING_SCENARIO" "$FORCING_REGION" "$FORCING_DURATION_HR" "$FORCING_AREA_KM2"
+              "$FORCING_RAINFALL_MM" "$FORCING_SOURCE" "$FORCING_RAINFALL_1H_MM"
+    -o "$INSPECT_DIR"
+  )
+  [[ -n "$SRC_PATTERN" ]] && INSPECT_ARGS+=(--pattern "$SRC_PATTERN")
+  [[ "$NUM_FACTOR" != auto ]] && INSPECT_ARGS+=(--factor "$NUM_FACTOR")
+  [[ "$NUM_UNIT" != auto ]] && INSPECT_ARGS+=(--unit "$NUM_UNIT")
+  [[ -n "$MLIT_FILE" ]] && INSPECT_ARGS+=(--mlit-file "$MLIT_FILE")
+  return 0
+}
+
+pipeline_state() {
+  python3 "$TOOLS_DIR/pipeline_state.py" "$1" "$2" "$MAKEVALID" "$TILE_FORMAT" "$RESUME" "${INSPECT_ARGS[@]}"
+}
+
 # inputs.json から判定結果を読む。各ステップはここだけを根拠にする。
 decision() {
   local key="$1"
@@ -143,65 +186,4 @@ require_cmd() {
 require_python_gdal() {
   python3 -c "from osgeo import gdal" 2>/dev/null \
     || die "Python の GDAL バインディング (osgeo) が無い"
-}
-
-# ---- 入力の文字コード -------------------------------------------------------
-
-# シェープファイルの DBF の文字コードは、.cpg ファイルか DBF ヘッダの LDID
-# （29 バイト目）で示される。国土数値情報は LDID=19（Shift-JIS）が入っているので
-# GDAL が正しく読む。一方、電子化ガイドラインの MAXALL シェープは LDID=0（指定なし）で
-# .cpg も無く、GDAL は日本語のフィールド名を生バイトのまま返す。属性名が
-# `浸水深` ではなく `\udc90Z...` になり、VALUE_FIELD の指定が一致しなくなる
-# （石川県の公開データで実際に踏んだ）。
-#
-# 指定がまったく無いときだけ CP932 を仮定する。日本語のハザードデータでは
-# 事実上これで正しく、指定があるデータには触らないので既存の入力を壊さない。
-resolve_src_encoding() {
-  local mode="${SRC_ENCODING:-auto}"
-  if [[ "$mode" != "auto" ]]; then
-    [[ -n "$mode" ]] && { export SHAPE_ENCODING="$mode"; log "SHAPE_ENCODING=$mode（設定で明示指定）"; }
-    return 0
-  fi
-
-  local enc
-  enc="$(list_inputs "$SRC_DIR" "$SRC_PATTERN" | python3 -c '
-import os, sys
-
-for raw in sys.stdin.buffer.read().split(b"\0"):
-    if not raw:
-        continue
-    path = os.fsdecode(raw)
-    stem, ext = os.path.splitext(path)
-    if ext.lower() != ".shp":
-        continue
-    # .cpg があれば GDAL がそれを見るので触らない
-    if any(os.path.exists(stem + e) for e in (".cpg", ".CPG")):
-        break
-    dbf = next((stem + e for e in (".dbf", ".DBF") if os.path.exists(stem + e)), None)
-    if not dbf:
-        break
-    with open(dbf, "rb") as f:
-        f.seek(29)
-        ldid = f.read(1)
-    if ldid and ldid[0] == 0:
-        print("CP932")
-    break
-')" || return 0
-
-  if [[ "$enc" == "CP932" ]]; then
-    export SHAPE_ENCODING="CP932"
-    log "DBF に文字コードの指定が無いため SHAPE_ENCODING=CP932 を仮定する"
-  fi
-}
-
-# 入力ファイルを NUL 区切りで列挙する（空白・日本語のファイル名に耐える）
-list_inputs() {
-  local dir="$1" pattern="${2:-}"
-  if [[ -n "$pattern" ]]; then
-    find "$dir" -type f \( -iname '*.shp' -o -iname '*.geojson' -o -iname '*.json' \
-      -o -iname '*.gpkg' -o -iname '*.fgb' \) -name "*${pattern}*" -print0 | sort -z
-  else
-    find "$dir" -type f \( -iname '*.shp' -o -iname '*.geojson' -o -iname '*.json' \
-      -o -iname '*.gpkg' -o -iname '*.fgb' \) -print0 | sort -z
-  fi
 }

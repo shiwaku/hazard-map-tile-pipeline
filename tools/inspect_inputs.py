@@ -29,7 +29,7 @@ from statistics import median
 import mlit_input
 import rankdef
 from design_rainfall import SOURCE as RAINFALL_SOURCE
-from design_rainfall import check_forcing
+from design_rainfall import check_forcing, check_scenarios
 from osgeo import gdal, ogr, osr
 from value_checks import ValueAudit, indicator_metadata
 
@@ -108,6 +108,33 @@ def list_inputs(src_dir, pattern=None):
                 continue
             out.append(os.path.join(root, name))
     return sorted(out)
+
+
+def dbf_encoding(path, requested):
+    """SHP ごとに GDAL が読んだ宣言を優先し、指定のない日本語 DBF にだけ CP932 を仮定する。"""
+    if not str(path).lower().endswith(".shp"):
+        return "", ""
+    if requested and requested != "auto":
+        return requested, "設定で指定"
+    with gdal.OpenEx(str(path), gdal.OF_VECTOR) as ds:
+        info = ds.GetLayer(0).GetMetadata("SHAPEFILE")
+    declared = info.get("SOURCE_ENCODING")
+    if "CPG_VALUE" in info:
+        reason = f".cpg={info['CPG_VALUE']}"
+    elif "LDID_VALUE" in info:
+        reason = f"LDID={info['LDID_VALUE']}"
+    elif not declared:
+        return "CP932", ".cpg と DBF の文字コード指定がないため仮定"
+    else:
+        reason = "GDAL の設定"
+    if not declared:
+        raise ValueError(f"{reason} を解釈できません。SRC_ENCODING を指定してください")
+    return declared, reason
+
+
+def open_vector(path, encoding):
+    options = [f"ENCODING={encoding}"] if encoding else []
+    return gdal.OpenEx(str(path), gdal.OF_VECTOR, open_options=options)
 
 
 def _rings(geom):
@@ -296,42 +323,94 @@ def check_grid(geom, origin, step, path, fid):
             prev = (x, y)
 
 
-class CategoryIndex:
-    """順序のない区分の重なりをファイルをまたいで検出する。境界の共有は許可。"""
+class PolygonIndex:
+    """ファイル間も含めた内部の重なりを調べる。SQLite の一時ファイルに図形を退避する。"""
 
     def __init__(self):
-        # 入力全体のジオメトリをPythonのメモリ上に載せない。
         self.db = sqlite3.connect("")
         self.db.execute("CREATE VIRTUAL TABLE bounds USING rtree(id, xmin, xmax, ymin, ymax)")
-        self.db.execute("CREATE TABLE shapes (id INTEGER PRIMARY KEY, src, geom)")
+        self.db.execute("CREATE TABLE shapes (id INTEGER PRIMARY KEY, source, fid, value, "
+                        "west, east, south, north, geom)")
+        self.paths = {}
+        self.equal_pairs = 0
 
-    def add(self, geom, path, fid):
-        src = f"{path} FID={fid}"
-        if geom is None or geom.IsEmpty() or not geom.IsValid():
-            raise ValueError(f"区分ポリゴンが空または無効です。入力を修正してください。{src}")
-        x0, x1, y0, y1 = geom.GetEnvelope()
+    def add(self, geom, path, fid, value):
+        source = self.paths.setdefault(path, len(self.paths))
+        west, east, south, north = geom.GetEnvelope()
+        # RTree は単精度で外側に丸める。辺を共有する格子を倍精度の境界で除外してから
+        # 図形の内部を比較する。外接矩形が重なるだけでは競合にしない。
+        bounds = (east, west, north, south)
         candidates = self.db.execute(
-            "SELECT src, geom FROM bounds JOIN shapes USING (id) "
-            "WHERE xmin < ? AND xmax > ? AND ymin < ? AND ymax > ?", (x1, x0, y1, y0))
-        for other_src, raw in candidates:
+            "SELECT source, fid, value, geom FROM bounds JOIN shapes USING (id) "
+            "WHERE xmin < ? AND xmax > ? AND ymin < ? AND ymax > ? "
+            "AND west < ? AND east > ? AND south < ? AND north > ?", bounds * 2)
+        for other_source, other_fid, other_value, raw in candidates:
             other = ogr.CreateGeometryFromWkb(raw)
-            if geom.Intersects(other) and not geom.Touches(other):
-                raise ValueError(f"区分の領域が重複しています。レイヤーを分けてください。{src} / {other_src}")
-        index = self.db.execute("INSERT INTO shapes(src,geom) VALUES(?,?)",
-                                (src, bytes(geom.ExportToWkb()))).lastrowid
-        self.db.execute("INSERT INTO bounds VALUES(?,?,?,?,?)", (index, x0, x1, y0, y1))
+            # 閉じていない四隅を持つ旧版のメッシュでは、照合用のコピーだけを閉じる。
+            current = geom.Clone()
+            current.CloseRings()
+            other.CloseRings()
+            if not current.Intersects(other) or current.Touches(other):
+                continue
+            if value is not None and value == other_value:
+                self.equal_pairs += 1
+                continue
+            other_path = next(p for p, i in self.paths.items() if i == other_source)
+            here = f"{path} FID={fid}"
+            there = f"{other_path} FID={other_fid}"
+            if value is None:  # category は同じコードでも区域の内部を重ねない。
+                raise ValueError(f"区分の領域が重複しています。レイヤーを分けてください。{here} / {there}")
+            raise ValueError(f"重なる地物の値が競合しています。{here} 値={value} / {there} 値={other_value}。"
+                             "原典の採用条件を確認して重なりを解消するか、レイヤーを分けてください")
+        index = self.db.execute("INSERT INTO shapes VALUES(NULL,?,?,?,?,?,?,?,?)",
+                                (source, fid, value, west, east, south, north, bytes(geom.ExportToWkb()))).lastrowid
+        self.db.execute("INSERT INTO bounds VALUES(?,?,?,?,?)", (index, west, east, south, north))
 
     def close(self):
         self.db.close()
 
 
+class CategoryIndex(PolygonIndex):
+    def add(self, geom, path, fid, value=None):
+        if geom is None or geom.IsEmpty() or not geom.IsValid():
+            raise ValueError(f"区分ポリゴンが空または無効です。入力を修正してください。{path} FID={fid}")
+        super().add(geom, path, fid, None)
+
+
+def check_overlaps(files, representation, nodata):
+    """値の種別と全入力の CRS を確定してから、原値を使って競合を判定する。"""
+    index = CategoryIndex() if representation == "category" else PolygonIndex()
+    try:
+        for info in files:
+            path = info["path"]
+            with open_vector(path, info["src_encoding"]) as ds:
+                layer = ds.GetLayer(0)
+                col = layer.GetLayerDefn().GetFieldIndex(info["value_field"])
+                for feature in layer:
+                    value = feature.GetField(col)
+                    if value is None or value == nodata:
+                        continue
+                    geom = feature.GetGeometryRef()
+                    if geom is None or geom.IsEmpty():
+                        raise ValueError(f"{path} FID={feature.GetFID()} の図形が空です")
+                    if geom.GetGeometryName() not in ("POLYGON", "MULTIPOLYGON"):
+                        raise ValueError(f"{path} FID={feature.GetFID()} は {geom.GetGeometryName()} です。"
+                                         "対象レイヤーをポリゴンに事前変換してください")
+                    index.add(geom, path, feature.GetFID(), value)
+        return index.equal_pairs
+    finally:
+        index.close()
+
+
 def inspect_file(path, value_field=None, value_kind=None, sample_limit=200000,
                  *, src_srs="auto", auto_grid=True, tile_type="auto", legend=None,
-                 factor=0.01, offset=0.0, categories=None, division=None):
-    ds = ogr.Open(path)
-    if ds is None:
-        raise SystemExit(f"開けない: {path}")
+                 factor=0.01, offset=0.0, division=None, src_encoding="auto"):
+    encoding, encoding_reason = dbf_encoding(path, src_encoding)
+    ds = open_vector(path, encoding)
     layer = ds.GetLayer(0)
+    if ds.GetDriver().ShortName == "GPKG" and layer.GetGeometryColumn().lower() != "geometry":
+        raise ValueError(f"{path} の形状列は {layer.GetGeometryColumn()!r} です。"
+                         "形状列が geometry の GeoPackage か GeoJSON に事前変換してください")
     defn = layer.GetLayerDefn()
 
     fields = []
@@ -376,8 +455,6 @@ def inspect_file(path, value_field=None, value_kind=None, sample_limit=200000,
         mesh_raw = detect_mesh(layer, projected=not geographic)
         matched = match_mesh(*mesh_raw[:2], geographic) if mesh_raw else None
     verify = auto_grid and not geographic
-    if verify and not matched:
-        raise SystemExit(f"投影格子の間隔を特定できない。MESH_SIZE を明示すること。{path}")
 
     # 先頭に NULL しかない列も候補に残す。格子の推定と値の検査は別に行う。
     edges = []
@@ -404,15 +481,20 @@ def inspect_file(path, value_field=None, value_kind=None, sample_limit=200000,
     sample = []
     block = Counter()
     audit = None
+    # auto の判定前は、透明コードと同じ数値（特に 0）も量として有効な可能性がある。
+    missing = Counter()
+    missing_ids = {False: [], True: []}
     field_index = defn.GetFieldIndex(picked)
     for feat in layer:
-        if verify:
-            geom = feat.GetGeometryRef()
-            if geom is not None:
-                check_grid(geom, (raw_extent[0], raw_extent[2]), matched["side_m"], path, feat.GetFID())
         value = feat.GetField(field_index)
-        if categories is not None and value is not None and (not legend or value != legend.nodata_rank):
-            categories.add(feat.GetGeometryRef(), path, feat.GetFID())
+        geom = feat.GetGeometryRef()
+        if value is not None and (geom is None or geom.IsEmpty()):
+            transparent = legend is not None and value == legend.nodata_rank
+            missing[transparent] += 1
+            if len(missing_ids[transparent]) < 10:
+                missing_ids[transparent].append(feat.GetFID())
+        elif verify and matched and geom is not None:
+            check_grid(geom, (raw_extent[0], raw_extent[2]), matched["side_m"], path, feat.GetFID())
         if count < sample_limit:
             sample.append(value)
         block[value] += 1
@@ -428,6 +510,15 @@ def inspect_file(path, value_field=None, value_kind=None, sample_limit=200000,
         audit = ValueAudit(kind, tile_type, legend, factor, offset)
     audit.add(block)
     checked = audit.finish()
+    if kind == "rank":
+        missing.pop(True, None)
+        missing_ids[True].clear()
+    if missing:
+        ids = ", ".join(f"FID={fid}" for fid in (missing_ids[False] + missing_ids[True])[:10])
+        raise ValueError(f"{path} 有効な値に対して図形がないか空です。計 {sum(missing.values()):,} 件。{ids}。"
+                         f"除外した NULL 値 {checked['null']:,} 件、透明コード {checked['nodata']:,} 件")
+    if verify and not matched:
+        raise SystemExit(f"投影格子の間隔を特定できない。MESH_SIZE を明示すること。{path}")
     vals = [v for v in sample if v is not None]
     hist = Counter(vals) if kind == "rank" else None
 
@@ -457,7 +548,9 @@ def inspect_file(path, value_field=None, value_kind=None, sample_limit=200000,
 
     return {
         "path": path,
-        "driver": ds.GetDriver().GetName(),
+        "driver": ds.GetDriver().ShortName,
+        "src_encoding": encoding,
+        "src_encoding_reason": encoding_reason,
         "layer": layer.GetName(),
         "geometry_type": ogr.GeometryTypeToName(layer.GetGeomType()),
         "feature_count": count,
@@ -499,6 +592,8 @@ def build_report(result):
     a(f"- 入力ディレクトリ: `{result['src_dir']}`")
     inputs = result["mlit"]["counts"] if "mlit" in result else result["files"]
     a(f"- ファイル数: {len(inputs)}")
+    if "equal_overlap_pairs" in result:
+        a(f"- 同じ値で内部が重なる地物の組数　{result['equal_overlap_pairs']:,} 組。異なる値の競合なし。")
     a("")
     if info := result.get("mlit"):
         a(f"## 電子化ガイドライン 第{info['guideline']}版に基づく入力検査")
@@ -602,6 +697,8 @@ def build_report(result):
         a(f"### `{display}`")
         a("")
         a(f"- レイヤ: `{f['layer']}` / {f['geometry_type']} / {f['feature_count']} フィーチャ")
+        if f.get("src_encoding"):
+            a(f"- DBF の文字コード　{f['src_encoding']}（{f['src_encoding_reason']}）")
         crs = f["crs"]
         crs_id = f"{crs['authority']}:{crs['code']}" if crs["code"] else "コードなし"
         a(f"- CRS: {crs_id} ({crs['name']})")
@@ -641,7 +738,7 @@ def build_report(result):
     return "\n".join(L) + "\n"
 
 
-def main(argv=None):
+def parse_args(argv):
     ap = argparse.ArgumentParser(description="ハザードマップ入力データの検査")
     ap.add_argument("src_dir")
     ap.add_argument("--dataset-id", required=True)
@@ -670,7 +767,11 @@ def main(argv=None):
     ap.add_argument("--forcing", nargs=7, metavar=("SCENARIO", "REGION", "HOURS", "AREA",
                                                     "MM", "SOURCE", "MM_1H"))
     ap.add_argument("-o", "--outdir", required=True)
-    a = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    a = parse_args(argv)
     if a.mlit_file:
         os.makedirs(a.outdir, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=a.outdir) as stage:
@@ -681,6 +782,8 @@ def main(argv=None):
 def run_inspection(a, stage=None):
 
     try:
+        if a.indicator and a.forcing:
+            check_scenarios(a.indicator[6], a.forcing[0])
         forcing, warnings = check_forcing(*a.forcing) if a.forcing else (None, [])
     except (ValueError, OSError) as exc:
         raise SystemExit(f"前提降雨の設定を確認してください。{exc}") from exc
@@ -688,7 +791,6 @@ def run_inspection(a, stage=None):
         print(f"警告: {warning}", file=sys.stderr)
 
     mlit = None
-    categories = CategoryIndex() if a.value_kind == "category" else None
     try:
         legend = rankdef.load(a.rankdef) if a.rankdef else None
         if a.mlit_file:
@@ -700,22 +802,30 @@ def run_inspection(a, stage=None):
             paths = list_inputs(a.src_dir, a.pattern)
             if not paths:
                 raise SystemExit(f"入力が見つからない: {a.src_dir} (pattern={a.pattern})")
+            unsupported = [p for p in paths if p.lower().endswith(".gml")]
+            if unsupported:
+                raise ValueError(f"GML は対象外です。GeoJSON などへ事前変換し、元の GML を入力対象から外してください。"
+                                 f"{', '.join(unsupported)}")
             if a.factor is None:
                 a.factor = 0.01
             if a.unit is None:
                 a.unit = "m"
-        if legend and legend.kind == "category" and categories is None:
+        if legend and legend.kind == "category" and a.value_kind != "category":
             raise ValueError("順序のない区域区分の凡例には VALUE_KIND=category を指定してください")
-        files = [inspect_file(p, a.value_field, a.value_kind, src_srs=a.srs,
-                              auto_grid=a.raster_grid == "auto" and a.mesh_size == "auto",
-                              tile_type=a.tile_type, legend=legend, factor=a.factor, offset=a.offset,
-                              categories=categories, division=mlit and mlit["division"])
-                 for p in paths]
+        files = []
+        for path in paths:
+            try:
+                files.append(inspect_file(
+                    path, a.value_field, a.value_kind, src_srs=a.srs,
+                    auto_grid=a.raster_grid == "auto" and a.mesh_size == "auto",
+                    tile_type=a.tile_type, legend=legend, factor=a.factor, offset=a.offset,
+                    division=mlit and mlit["division"], src_encoding=a.src_encoding))
+            except (ValueError, SystemExit) as exc:
+                if str(path) in str(exc):
+                    raise
+                raise ValueError(f"{path}: {exc}") from exc
     except (ValueError, OSError, RuntimeError, LookupError) as exc:
         raise SystemExit(f"入力検査で変換を中止しました。{exc}") from exc
-    finally:
-        if categories is not None:
-            categories.close()
     if len({(f["crs"]["authority"], f["crs"]["code"], f["crs"]["wkt"]) for f in files}) != 1:
         raise SystemExit("入力の CRS が混在している。座標系ごとにデータセットを分けること")
 
@@ -746,6 +856,13 @@ def run_inspection(a, stage=None):
     unit = a.unit if tile_type == "numeric" else legend.unit
     if tile_type == "numeric" and legend and (legend.unit != unit or not legend.intervals):
         raise SystemExit("数値PNGの比較用凡例には同じ単位としきい値が必要です。不要なら RANK_DEF を空にしてください")
+    # 標準メッシュはコードと四隅を検査済み。同じコードは同値でも不許可。
+    if not mlit:
+        try:
+            equal_pairs = check_overlaps(files, representation, legend.nodata_rank if value_kind == "rank" else None)
+        except (ValueError, RuntimeError, sqlite3.Error) as exc:
+            raise SystemExit(f"地物の重なりの検査で変換を中止しました。{exc}") from exc
+
     try:
         indicator = indicator_metadata(*(a.indicator or [""] * 7), representation=representation,
                                        unit=unit)
@@ -928,11 +1045,14 @@ def run_inspection(a, stage=None):
         },
     }
 
+    if not mlit:
+        result["equal_overlap_pairs"] = equal_pairs
+    d = result["decisions"]
+    if mlit or tile_type == "numeric":
+        d.update(num_factor=a.factor, num_unit=a.unit, num_offset=a.offset)
     if mlit:
         result["mlit"] = mlit
-        d = result["decisions"]
-        d.update(num_factor=a.factor, num_unit=a.unit, num_offset=a.offset,
-                 mesh_reason="電子化ガイドライン共通編 表9〜11のメッシュコードと四隅を全件照合",
+        d.update(mesh_reason="電子化ガイドライン共通編 表9〜11のメッシュコードと四隅を全件照合",
                  value_field_reason=f"{mlit['role']} の {mlit['field']} を選択",
                  value_kind_reason="電子化ガイドラインの指標に基づいて決定",
                  srs_reason="電子化ガイドラインの入力検査結果（測地系の注意は上記参照）")

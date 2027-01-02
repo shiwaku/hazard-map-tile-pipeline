@@ -8,6 +8,7 @@ STEP_NAME="03_rasterize"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 load_config "${1:-}"
 require_cmd gdal_rasterize gdalwarp gdalinfo
+pipeline_state start 3
 
 tile_type="$(decision tile_type)"
 grid_srs="$(decision grid_srs)"
@@ -83,4 +84,5 @@ else
 fi
 
 gdalinfo -stats "$HIRES_TIF" | sed -n '/Size is/p;/Minimum=/p'
+pipeline_state finish 3
 log "完了: $HIRES_TIF"

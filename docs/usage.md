@@ -53,7 +53,11 @@ python3 tools/validate_tiles.py output/ksj-flood-ujigawa/tiles
 
 - `SRC_DIR` 配下を再帰的に探します。`SRC_PATTERN` で名前を絞り、想定規模、指標、単位の異なるファイルが混ざらないようにします。`MAXALL` だけを指定すると `MAXALL_TIME` も含まれ得ます。
 - 対象はシェープファイル、GeoJSON、FlatGeobufなどのポリゴンです。各ファイルの先頭レイヤーを使用します。GeoPackageは[Step 2のSQL](../scripts/02_prepare.sh)から `geometry` として参照できる形状列が必要です。`geom` 列のままのGeoPackageやGMLは、あらかじめ対象レイヤーを対応形式に変換してください。
-- `VALUE_FIELD` で1属性を選びます。複数の値が同じ場所に重なるデータは、[重複の扱い](hazard-indicators.md#変換から照会までの受入条件)を先に決めます。
+- `SRC_ENCODING=auto` ではSHPごとに `.cpg` やDBFヘッダの言語ドライバーID（LDID）を確認し、どちらも指定されていなければCP932を仮定します。`inspect/report.md` に文字コードと根拠が出ます。`SRC_ENCODING=UTF-8` などを指定すると、対象の全SHPで同じ文字コードを使います。
+- `VALUE_FIELD` で1属性を選びます。有効な値に図形がない場合は、エラーに示されたファイルと地物ID（FID）を確認してください。NULLと区分の透明コードは変換から除外します。
+- 境界を共有するだけのポリゴンは処理できます。内部が重なる場合、量・階級では異なる原値があれば停止し、同値の組数を検査レポートに記録します。`category` では同値でも停止します。[原典の採用条件](hazard-indicators.md#変換から照会までの受入条件)に従って重なりを解消するか、レイヤーを分けてください。
+
+Step 2では件数と各地物の面積を検査します。「面積のあるポリゴンが残らない」と表示された場合、`prepared` のFIDは変換後の `work/prepared.gpkg` にある地物の番号です。エラーに示された入力ファイルの形状も確認してください。
 
 | 元の属性 | `VALUE_KIND` | 出力の設定 |
 |---|---|---|
@@ -100,6 +104,7 @@ FORCING_SOURCE="https://www.pref.kochi.lg.jp/doc/2019102100196/file_contents/uji
 ```
 
 - 全項目が空なら前提降雨は記録しません。設定する場合は、1時間雨量の併記を表す `FORCING_RAINFALL_1H_MM` 以外を指定してください。地域名は[降雨表](../data/reference/design_rainfall.csv)の15地域から選びます。先頭の丸数字は省略できます。
+- `SCENARIO` と `FORCING_SCENARIO` の一方が計画規模、もう一方が想定最大規模なら停止します。空白や「（河川別）」などの補足を含む表記も照合します。規模を判別できない名称や空欄は推測しません。
 - `FORCING_AREA_KM2` は降雨の対象面積（km²）です。図に記載がなければ `unknown` と明示します。浸水した面積や地図の表示面積は使いません。
 - Step 1 で[国交省の別添表](https://www.mlit.go.jp/river/shishin_guideline/pdf/shinsuisoutei_honnbun_1507.pdf)と照合します。各時間の面積方向、次に時間方向の順で一次補間し、1 km²未満・1時間未満は表の下限を使います。上限の外には外挿しません。面積不明時は全区分の上限だけと比較します。
 - 宇治川の1時間163 mmは四国南部の表の上限160 mmを超えるため、標準エラーと検査レポートに警告が出ます。処理は続き、公表値をそのまま保持します。
@@ -126,10 +131,13 @@ conf=config/mlit.conf
 |---|---|
 | 検査直後に同じ入力・設定でタイルまで作る | `./scripts/run_pipeline.sh "$conf" --from 2` |
 | [途中の結果](design.md#処理の流れ)を確認する | 例として `./scripts/run_pipeline.sh "$conf" --to 3` でラスタライズまで実行 |
-| 版・原典・指標・格子・ズーム・凡例・係数を変えた | `./scripts/run_pipeline.sh "$conf"` で検査から再実行 |
+| 版・原典・指標・格子・ズーム・凡例・係数・オフセット・単位を変えた | `./scripts/run_pipeline.sh "$conf"` で検査から再実行 |
 | タイル生成中に中断し、入力と設定が同一 | 設定で一時的に `RESUME=true` とし、`--from 4` で再開。その後は既定の `false` に戻す |
 
-標準入力のStep 2は検査時に作った `inspect/mlit.gpkg` を使います。同じパスの原典を差し替えても、途中からの再実行では新しい内容を読みません。
+[再開用の記録](design.md#検査から再開するときの情報)は `output/<ID>/inspect/pipeline.json` にあります。記録のない旧版の出力から再開する場合は、一度Step 1から実行してください。途中から実行するときにも原典を同じ場所に残します。標準入力のStep 2は検査時の `inspect/mlit.gpkg` を使いますが、元のCSVやSHPを同じパスで差し替えた場合も停止します。
+
+- `RESUME=true` で既存PNGを引き継ぐのは、同じ条件でStep 4から再開したときです。Step 1〜3からやり直すと全タイルを作り直します。
+- 表示名、説明、出典表記、タイルURLだけを変更する場合は `./scripts/run_pipeline.sh "$conf" --from 5` を使えます。タイル生成が未完了の場合や生成後にPNGが変わった場合はStep 4からやり直します。
 
 ## 地図で見る
 

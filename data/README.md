@@ -58,7 +58,7 @@ data/
 | 名古屋市の浸水深・浸水継続時間 | 名古屋市 [洪水ハザードマップ](https://data.bodik.jp/dataset/231002_0200030000_35)（令和7年8月時点） | CC BY 4.0。加工してタイルを生成。継続時間は[分と推定](../docs/validation.md#単位と公開範囲) |
 | 津波の浸水開始時間・震度・液状化の属性調査 | 名古屋市 [津波](https://data.bodik.jp/dataset/231002_0200030000_32)・[地震](https://data.bodik.jp/dataset/231002_0200030000_31)（令和7年8月時点） | CC BY 4.0。加工して[ローカル検証](../docs/hazard-indicators.md)に使用 |
 
-[公開デモ](https://shiwaku.github.io/hazard-map-tile-pipeline/)の収録対象は[公開設定](../config/pages-tiles.json)にある洪水8レイヤーです。`config/validation/` の設定で生成したものはローカル検証用です。加工したタイルを再配布する前に、配布元の条件を確認してください。
+[公開デモ](https://shiwaku.github.io/hazardmap-tile-pipeline/)の収録対象は[公開設定](../config/pages-tiles.json)にある洪水8レイヤーです。`config/validation/` の設定で生成したものはローカル検証用です。加工したタイルを再配布する前に、配布元の条件を確認してください。
 
 [Apache License 2.0](../LICENSE) はパイプラインのコードに適用されます。元データは配布元の利用条件に従います。
 タイルを配信する場合は、元データの出典や加工した旨を設定の `ATTRIBUTION` に記入してください。`tiles.json` の `attribution` に反映されます。

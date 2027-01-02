@@ -2,7 +2,7 @@
 
 洪水・内水・高潮・津波の浸水想定データから、地図をクリックして値を読める **PMTiles** を作ります。国土交通省の[浸水想定区域図データ電子化ガイドライン 第5.1版](https://www.mlit.go.jp/river/shishin_guideline/bousai/saigai/tisiki/syozaiti/pdf/e-guideline.pdf)に沿うメッシュCSV・シェープファイルを主な入力とします。
 
-[公開デモを開く](https://shiwaku.github.io/hazard-map-tile-pipeline/)　[対応ファイルと検査項目](docs/mlit.md)　[設定例](docs/usage.md)　[検証結果](docs/validation.md)　[資料一覧](docs/README.md)
+[公開デモを開く](https://shiwaku.github.io/hazardmap-tile-pipeline/)　[対応ファイルと検査項目](docs/mlit.md)　[設定例](docs/usage.md)　[検証結果](docs/validation.md)　[資料一覧](docs/README.md)
 
 ## 入力を選ぶ
 
@@ -22,9 +22,9 @@
 
 | 地域 | 浸水深 | 浸水継続時間 |
 |---|---|---|
-| 名古屋市 | [区分](https://shiwaku.github.io/hazard-map-tile-pipeline/?layer=nagoya-depth-palette)・[数値（m）](https://shiwaku.github.io/hazard-map-tile-pipeline/?layer=nagoya-depth-numeric) | [区分](https://shiwaku.github.io/hazard-map-tile-pipeline/?layer=nagoya-duration-palette)・[数値（分、推定）](https://shiwaku.github.io/hazard-map-tile-pipeline/?layer=nagoya-duration-numeric) |
-| 石川県・犀川 | [区分](https://shiwaku.github.io/hazard-map-tile-pipeline/?layer=ishikawa-saigawa-palette)・[数値（m）](https://shiwaku.github.io/hazard-map-tile-pipeline/?layer=ishikawa-saigawa-numeric) | — |
-| 高知県・宇治川 | [区分](https://shiwaku.github.io/hazard-map-tile-pipeline/?layer=ksj-flood-ujigawa) | [区分](https://shiwaku.github.io/hazard-map-tile-pipeline/?layer=ksj-duration-ujigawa) |
+| 名古屋市 | [区分](https://shiwaku.github.io/hazardmap-tile-pipeline/?layer=nagoya-depth-palette)・[数値（m）](https://shiwaku.github.io/hazardmap-tile-pipeline/?layer=nagoya-depth-numeric) | [区分](https://shiwaku.github.io/hazardmap-tile-pipeline/?layer=nagoya-duration-palette)・[数値（分、推定）](https://shiwaku.github.io/hazardmap-tile-pipeline/?layer=nagoya-duration-numeric) |
+| 石川県・犀川 | [区分](https://shiwaku.github.io/hazardmap-tile-pipeline/?layer=ishikawa-saigawa-palette)・[数値（m）](https://shiwaku.github.io/hazardmap-tile-pipeline/?layer=ishikawa-saigawa-numeric) | — |
+| 高知県・宇治川 | [区分](https://shiwaku.github.io/hazardmap-tile-pipeline/?layer=ksj-flood-ujigawa) | [区分](https://shiwaku.github.io/hazardmap-tile-pipeline/?layer=ksj-duration-ujigawa) |
 
 名古屋市の継続時間は配布属性に単位の明記がないため、[市の公式図と照合して分と推定](docs/validation.md#単位と公開範囲)しています。
 宇治川の元データは区分コードのみで、実際の深さや時間は復元できません。

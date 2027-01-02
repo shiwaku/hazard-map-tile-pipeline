@@ -15,6 +15,7 @@ SRC_PATTERN=""                      # ファイル名にこの文字列を含む
 # ---- 入力の解釈（auto で自動判定） -------------------------------------------
 
 SRC_SRS="auto"                      # 例: EPSG:6668 / EPSG:2451
+SRC_ENCODING="auto"                 # SHPごとに .cpg・DBFの指定を参照。両方なければCP932を仮定
 RASTER_GRID="auto"                  # auto は元の投影格子を保持。従来の経緯度格子は geographic
 VALUE_FIELD="auto"                  # ランクまたは実数値が入っている属性名
 VALUE_KIND="auto"                   # rank | category | depth | quantity | auto
@@ -60,7 +61,7 @@ TILE_RESAMPLING="near"              # 最大ZL・下位ZLとも near または n
 TILE_FORMAT="png"
 MAKEVALID="true"                    # 無効ジオメトリを ogr2ogr -makevalid で直す
 PROCESSES=8
-RESUME="false"                      # 同一の入力・設定で中断から再開するときだけ true
+RESUME="false"                      # 同じ条件で --from 4 からタイル生成を再開するときだけ true
 
 # ---- メタデータ --------------------------------------------------------------
 
@@ -72,7 +73,7 @@ ATTRIBUTION=""
 # ---- 前提降雨（任意。使用する場合は公表図を確認して一式を指定） -------------
 # 地域別降雨表は検算専用。公表図に対象面積の記載がないときは unknown とする。
 # 設定例は config/ksj-flood-ujigawa.conf.example を参照。
-FORCING_SCENARIO=""                 # 想定最大規模 など
+FORCING_SCENARIO=""                 # 想定最大規模 など。SCENARIO と同じ規模を指定
 FORCING_REGION=""                   # 例: ⑬四国南部
 FORCING_DURATION_HR=""              # 公表図の降雨継続時間（時間）
 FORCING_AREA_KM2=""                 # 対象面積（km²）または unknown
