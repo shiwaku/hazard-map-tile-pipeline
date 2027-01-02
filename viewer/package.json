@@ -1,19 +1,22 @@
 {
   "name": "hazard-map-tile-viewer",
   "private": true,
+  "license": "MIT",
   "version": "0.1.0",
   "type": "module",
   "description": "ハザードマップのPMTiles（可逆WebP）とXYZタイル（PNG）を表示し、地点の値や区分を読み取るビューワ",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:browser": "node tests/viewer.mjs"
   },
   "dependencies": {
     "maplibre-gl": "^4.7.1",
     "pmtiles": "^3.2.1"
   },
   "devDependencies": {
+    "playwright-core": "1.65.1",
     "typescript": "^5.6.3",
     "vite": "^5.4.11"
   }

@@ -1,822 +1,369 @@
+/* 道路施設マップと共通の寸法・配色を基準に、地図と各パネルで使い分ける。 */
 :root {
-  --surface: rgba(255, 255, 255, 0.82);
-  --surface-solid: #ffffff;
-  --ink: #14161a;
-  --ink-2: #5a6069;
-  --ink-3: #8b919b;
-  --line: rgba(20, 22, 26, 0.1);
-  --line-2: rgba(20, 22, 26, 0.16);
-  --accent: #2a78d6;
-  --accent-ink: #ffffff;
-  --track: rgba(20, 22, 26, 0.14);
-  --hover: rgba(20, 22, 26, 0.05);
-  --shadow: 0 10px 30px -10px rgba(16, 24, 40, 0.35), 0 2px 8px -4px rgba(16, 24, 40, 0.2);
-  --radius: 16px;
-  --radius-sm: 10px;
   color-scheme: light;
+  font: 480 14px/1.55 "Inter", "Segoe UI", "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", sans-serif;
+  font-synthesis: none;
+  color: var(--ink);
+  background: #e9eef5;
+  --surface: #fff;
+  --ink: #18263c;
+  --label: #324664;
+  --mute: #5b6c84;
+  --accent: #225be5;
+  --blue: #245fe8;
+  --soft: #edf4ff;
+  --hover: #f4f7fc;
+  --line: #e6ebf2;
+  --edge: #d6dfeb;
+  --control: 46px;
+  --gutter: 24px;
+  --rail: clamp(346px, 25.4vw, 386px);
+  --pad: 24px;
+  --shadow: 0 2px 4px #172b4b09, 0 5px 22px #172b4b16, 0 0 0 1px #172b4b0a;
+  --row: clamp(38px, calc((100dvh - 510px) / 8), 51px);
 }
-
-:root[data-theme='dark'] {
-  --surface: rgba(24, 26, 30, 0.78);
-  --surface-solid: #1b1e24;
-  --ink: #f2f4f7;
-  --ink-2: #b3b9c4;
-  --ink-3: #7d838e;
-  --line: rgba(255, 255, 255, 0.1);
-  --line-2: rgba(255, 255, 255, 0.16);
-  --accent: #4f97f0;
-  --accent-ink: #0a0c10;
-  --track: rgba(255, 255, 255, 0.16);
-  --hover: rgba(255, 255, 255, 0.07);
-  --shadow: 0 12px 32px -10px rgba(0, 0, 0, 0.6), 0 2px 8px -4px rgba(0, 0, 0, 0.5);
+:root[data-theme=dark] {
   color-scheme: dark;
-}
-
-* {
-  box-sizing: border-box;
-}
-
-html,
-body {
-  height: 100%;
-  margin: 0;
-}
-
-body {
-  font: 14px/1.5 system-ui, -apple-system, 'Segoe UI', 'Hiragino Kaku Gothic ProN', sans-serif;
-  color: var(--ink);
-  -webkit-font-smoothing: antialiased;
-}
-
-#map {
-  position: absolute;
-  inset: 0;
-}
-
-/* ---- パネル ---- */
-.panel {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  width: 300px;
-  max-width: 88vw;
-  /* 常に全高で固定。top:0 + bottom:0 で確実に画面の縦いっぱいにする
-     （height:100dvh の dvh 単位に頼らない）。height:auto にすると内容が
-     画面より低いときパネルが縮み、上半分だけになったり切替で下端が動く。 */
-  bottom: 0;
-  /* backdrop-filter（すりガラス）は使わない。実GPUでの合成不具合により、
-     内部スクロール（.panel-body）を持つパネルで多数レイヤー表示時に描画が
-     破綻する（白化・欠け・上半分だけになる）。モバイルで既に外していた同事象を
-     デスクトップにも適用。背景は不透明にしてブラーなしでも可読にする。 */
-  background: var(--surface-solid);
-  border-right: 1px solid var(--line);
-  border-radius: 0;
-  box-shadow: var(--shadow);
-  overflow: hidden;
-}
-
-.panel.collapsed {
-  /* 畳んだらヘッダの高さだけに（全高固定を解除） */
-  bottom: auto;
-  height: auto;
-}
-
-.panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 12px 12px 12px 14px;
-  border-bottom: 1px solid var(--line);
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.brand-mark {
-  font-size: 18px;
-  line-height: 1;
-}
-
-.panel h1 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0;
-  line-height: 1.25;
-}
-
-.head-actions {
-  display: flex;
-  gap: 4px;
-}
-
-.icon-btn {
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ink-2);
-  font-size: 15px;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.icon-btn:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-
-.panel-body {
-  padding: 14px;
-  display: grid;
-  gap: 16px;
-  align-content: start;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  /* パネル内スクロールが地図のズーム/ページスクロールへ連鎖しないようにする */
-  overscroll-behavior: contain;
-  /* -webkit-overflow-scrolling: touch は付けない。Safari/WebKit で独立スクロール
-     レイヤーを作り、レイヤーON等で内容高が変わるとスクロール範囲の計算が古いまま
-     残り、最上部まで戻れなくなる不具合の原因になる（区域区分で止まる症状）。
-     現行 Safari は指定なしでも慣性スクロールする。 */
-}
-
-.panel-head {
-  flex: none;
-}
-
-.panel.collapsed .panel-body {
-  display: none;
-}
-
-.field {
-  display: grid;
-  gap: 8px;
-}
-
-.field-label {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ink-3);
-}
-
-/* ---- 年次セグメント ---- */
-.seg {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  gap: 2px;
-  padding: 3px;
-  background: var(--track);
-  border-radius: var(--radius-sm);
-}
-
-.seg button {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--ink-2);
-  font: inherit;
-  font-weight: 600;
-  font-size: 13px;
-  padding: 6px 0;
-  border-radius: 7px;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.seg button:hover {
-  color: var(--ink);
-}
-
-.seg button[aria-selected='true'] {
-  background: var(--surface-solid);
-  color: var(--ink);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
-}
-
-/* ---- レイヤートグル ---- */
-.toggles {
-  display: grid;
-  gap: 2px;
-}
-
-.toggle {
-  /* 中の checkbox（position:absolute の視覚非表示）を必ずこのラベル内に閉じ込める。
-     これが無いと checkbox の基準がスクロール領域外の .panel になり、内容と一緒に
-     スクロールしない位置に固定される。クリックでそこへフォーカスが移ると
-     ブラウザのスクロール処理と衝突し、パネルがスクロール不能になる／位置が飛ぶ
-     （全ON=JS設定はフォーカスが発生しないため壊れない）。 */
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 8px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-
-.toggle:hover {
-  background: var(--hover);
-}
-
-.toggle input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.switch {
-  position: relative;
-  flex: none;
-  width: 34px;
-  height: 20px;
-  border-radius: 999px;
-  background: var(--track);
-  transition: background 0.18s ease;
-}
-
-.switch::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-  transition: transform 0.18s ease;
-}
-
-.toggle input:checked + .switch {
-  background: var(--accent);
-}
-
-.toggle input:checked + .switch::after {
-  transform: translateX(14px);
-}
-
-.toggle input:focus-visible + .switch {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.toggle .t-label {
-  /* flex:1 にすると i ボタンが行の右端へ離れてしまうため自然幅（名前の直後に i が付く） */
-  flex: 0 1 auto;
-  /* 長い日本語名では「名古屋市」と指標名の間で折り返す。 */
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-  min-width: 0;
-  font-size: 13px;
-}
-
-/* ---- レイヤー説明の i ボタン / 説明文 ---- */
-.info-btn {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 1px solid var(--line-2);
-  border-radius: 50%;
-  background: transparent;
-  color: var(--ink-3);
-  font: italic 700 10px/1 Georgia, 'Times New Roman', serif;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.info-btn:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-
-.info-btn[aria-expanded='true'] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-ink);
-}
-
-.layer-desc {
-  padding: 2px 8px 6px 44px;
-  font-size: 11.5px;
-  line-height: 1.65;
-  color: var(--ink-2);
-}
-
-.layer-desc[hidden] {
-  display: none;
-}
-
-/* ---- 各レイヤー直下のインライン凡例 ---- */
-.layer-item {
-  display: grid;
-  gap: 2px;
-}
-
-.layer-legend {
-  display: grid;
-  gap: 3px;
-  padding: 2px 8px 6px 44px;
-}
-
-.lg-forcing {
-  margin: 2px 0 5px;
-  padding: 6px 8px;
-  border-left: 3px solid var(--accent);
-  border-radius: 0 5px 5px 0;
-  background: var(--hover);
-  color: var(--ink-2);
-  font-size: 11.5px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-
-.lg-forcing strong {
-  color: var(--ink);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.lg-note a,
-.lg-forcing a {
-  color: inherit;
-  text-underline-offset: 2px;
-}
-
-.layer-legend[hidden] {
-  display: none;
-}
-
-.lg-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 11.5px;
-  color: var(--ink-2);
-}
-
-.lg-sw {
-  flex: none;
-  width: 13px;
-  height: 13px;
-  border-radius: 3px;
-  border: 1px solid var(--line-2);
-}
-
-.lg-bar {
-  display: block;
-  /* 全幅だと線が長すぎて凡例に見えないため、短いスウォッチにする */
-  width: 48px;
-  height: 8px;
-  border-radius: 4px;
-  border: 1px solid var(--line-2);
-}
-
-/* ---- レイヤー配下のサブ切替（用途地域スタンプ等） ---- */
-.layer-sub {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 0 8px 4px 44px;
-  font-size: 11.5px;
-  color: var(--ink-2);
-  cursor: pointer;
-}
-
-.layer-sub[hidden] {
-  display: none;
-}
-
-.layer-sub input[type='checkbox'] {
-  flex: none;
-  width: 13px;
-  height: 13px;
-  margin: 0;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-
-/* ---- レイヤー不透明度スライダー ---- */
-.layer-opacity {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px 4px 44px;
-}
-
-.layer-opacity[hidden] {
-  display: none;
-}
-
-.layer-opacity input[type='range'] {
-  flex: 1;
-  height: 8px;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-
-.op-val {
-  flex: none;
-  width: 34px;
-  text-align: right;
-  font-size: 10.5px;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-}
-
-/* クリック時の全属性ポップアップ（多数の属性はスクロール） */
-.pp-dl.pp-all {
-  max-height: 260px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.pp-dl.pp-all dt {
-  word-break: break-all;
-}
-
-.pp-dl.pp-all dd {
-  word-break: break-all;
-}
-
-/* ---- フィールド見出し / ミニボタン ---- */
-.field-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.mini-btn {
-  appearance: none;
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--ink-2);
-  font: inherit;
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.mini-btn:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-
-/* ---- 凡例 ---- */
-.legend {
-  display: grid;
-  gap: 12px;
-}
-
-.legend-block {
-  display: grid;
-  gap: 5px;
-}
-
-.legend-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-2);
-}
-
-.legend-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--ink-2);
-}
-
-.legend-sw {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 4px;
-  border: 1px solid var(--line-2);
-}
-
-.legend-empty {
-  font-size: 12px;
-  color: var(--ink-3);
-}
-
-.legend-bar {
-  height: 10px;
-  border-radius: 5px;
-  border: 1px solid var(--line);
-}
-
-.legend-ticks {
-  display: flex;
-  justify-content: space-between;
-  font-size: 10px;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.panel-foot {
-  flex: none;
-  padding: 12px 14px;
-  font-size: 10.5px;
-  line-height: 1.5;
-  color: var(--ink-3);
-  border-top: 1px solid var(--line);
-}
-
-.panel.collapsed .panel-foot {
-  display: none;
-}
-
-.panel-foot a {
-  color: var(--accent);
-  text-decoration: none;
-}
-
-.panel-foot a:hover {
-  text-decoration: underline;
-}
-
-/* ---- ポップアップ（MapLibre 上書き） ---- */
-.maplibregl-popup-content {
-  background: var(--surface-solid);
-  color: var(--ink);
-  border: 1px solid var(--line-2);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
-  padding: 12px 14px;
-  font: inherit;
-}
-
-.maplibregl-popup-close-button {
-  color: var(--ink-3);
-  font-size: 18px;
-  padding: 2px 7px;
-}
-
-.maplibregl-popup-tip {
-  display: none;
-}
-
-.pp-title {
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.pp-sub {
-  font-size: 12px;
-  color: var(--ink-2);
-  margin-top: 1px;
-}
-
-.pp-dl {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 3px 14px;
-  margin: 9px 0 0;
-}
-
-.pp-dl dt {
-  color: var(--ink-2);
-  font-size: 12px;
-}
-
-.pp-dl dd {
-  margin: 0;
-  text-align: right;
-  text-wrap: balance;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-
-.pp-dl dd.pp-strong {
-  color: var(--accent);
-  font-size: 15px;
-}
-
-.pp-foot {
-  margin-top: 9px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
-  font-size: 11px;
-  color: var(--ink-3);
-}
-
-/* ---- 背景地図スイッチャー（右下） ---- */
-.basemap-switch {
-  display: flex;
-  gap: 2px;
-  padding: 3px;
-  /* backdrop-filter は背景切替時のホバーで白化するため使わず、不透明背景にする */
-  background: var(--surface-solid);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow);
-}
-
-.basemap-switch button {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--ink-2);
-  font: inherit;
-  font-weight: 600;
-  font-size: 12px;
-  padding: 5px 12px;
-  border-radius: 7px;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.basemap-switch button:hover {
-  color: var(--ink);
-}
-
-.basemap-switch button[aria-selected='true'] {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
-/* ---- MapLibre コントロールの馴染ませ ---- */
-.maplibregl-ctrl-group {
-  background: var(--surface-solid);
-  border-radius: 10px;
-  box-shadow: var(--shadow);
-}
-
-.maplibregl-ctrl-attrib {
-  font-size: 10px;
-}
-
-/* ---- レスポンシブ（モバイルはボトムシート） ---- */
-@media (max-width: 640px) {
-  .panel {
-    top: auto;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    width: auto;
-    max-width: none;
-    height: auto;
-    max-height: 62dvh;
-    border: none;
-    border-top: 1px solid var(--line);
-    border-radius: 0;
-  }
-
-  .panel.collapsed {
-    max-height: none;
-    /* デスクトップ用の .panel.collapsed { bottom:auto } を打ち消す。
-       モバイルは top:auto のため bottom まで auto になるとパネルが
-       画面最上部へ飛ぶ。畳んでも下端固定のボトムシートを維持する。 */
-    bottom: 0;
-  }
-
-  .panel-head {
-    padding: 14px 12px;
-  }
-
-  .panel-foot {
-    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-  }
-
-  /* 畳んだパネルのヘッダ分だけ、地図コントロール（右下:背景切替/情報, 左下:縮尺）を持ち上げる */
-  .maplibregl-ctrl-bottom-right,
-  .maplibregl-ctrl-bottom-left {
-    margin-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
-  }
-
-  /* タッチ操作しやすいよう当たり判定を拡大 */
-  .toggle {
-    padding: 9px 8px;
-  }
-
-  .info-btn {
-    width: 20px;
-    height: 20px;
-    font-size: 12px;
-  }
-
-  .basemap-switch button {
-    padding: 7px 14px;
-  }
-
-  .maplibregl-ctrl-top-right {
-    margin-top: env(safe-area-inset-top, 0px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition: none !important;
-  }
-}
-
-/* ---- 診断HUD（?debug 時のみ） ---- */
+  background: #17212c;
+  --surface: #142239;
+  --ink: #f1f5ff;
+  --label: #dbe5f8;
+  --mute: #abbcd4;
+  --accent: #90baff;
+  --soft: #203b64;
+  --hover: #1e314b;
+  --line: #293c57;
+  --edge: #3a506c;
+  --shadow: 0 5px 22px #040b1890, 0 0 0 1px #99b7ef20;
+}
+* { box-sizing: border-box }
+body, h1, h2, h3, h4, p, dl, dd { margin: 0 }
+body { overflow: hidden; -webkit-font-smoothing: antialiased }
+[hidden] { display: none !important }
+button, input, select { font: inherit; color: inherit }
+button, select, input:is([type=checkbox], [type=range]), label, summary {
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 0; border: 0; background: none; white-space: nowrap;
+  touch-action: manipulation; transition: background-color .15s, color .15s, box-shadow .15s;
+}
+button:disabled { cursor: default; opacity: .46 }
+:focus-visible, #map button:focus-visible { outline: 3px solid #669aff; outline-offset: 2px }
+button, label, svg { user-select: none }
+svg, [data-icon] svg, span[data-icon] { display: block; flex: none }
+a { color: var(--accent); text-underline-offset: 3px }
+h2 { font-size: 15px; font-weight: 710; letter-spacing: .03em }
+h3 { font-size: 14px; font-weight: 680; line-height: 1.45 }
+.solid, .soft { min-height: 44px; padding: 0 14px; border-radius: 11px; font-weight: 640 }
+.soft { box-shadow: inset 0 0 0 1px var(--edge); color: var(--label) }
+.solid { background: var(--blue); color: #fff; box-shadow: 0 2px 4px #1f50bc1c }
+:is(.solid, .soft) svg { width: 18px; height: 18px }
+.square { width: var(--control); height: var(--control); border-radius: 12px; flex: none }
+.square.quiet { width: 35px; height: 35px; color: var(--mute); border-radius: 9px }
+.text-action { color: var(--accent); font-size: 12px; font-weight: 600; min-height: 32px; gap: 5px }
+.scroll { flex: 1; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--edge) transparent }
+.floating { background: var(--surface); box-shadow: var(--shadow); border-radius: 13px }
+#app { display: flex; height: 100vh; height: 100dvh; isolation: isolate; overflow: hidden }
+
+/* レイヤーと表示設定 */
+#panel {
+  position: relative; display: flex; flex-direction: column; z-index: 4;
+  flex: 0 0 var(--rail); min-width: 0; background: var(--surface);
+  box-shadow: 1px 0 #1b345314, 5px 0 25px #2945670c;
+}
+#brand { display: flex; align-items: center; gap: 12px; height: 82px; padding: 0 var(--pad); flex: none }
+#brand img { box-shadow: 0 3px 7px #115de518; border-radius: 30% }
+h1 { font-size: clamp(16px, 1.25vw, 19px); font-weight: 760; line-height: 1.2; letter-spacing: .02em; white-space: nowrap }
+h1 small { display: block; margin-top: 5px; color: var(--mute); font: 650 9px/1.2 "Segoe UI", sans-serif; letter-spacing: .18em }
+#collapse { margin-left: auto; margin-right: -7px }
+#mobile-head, .mobile-mark, #restore, #show-map { display: none }
+.page { display: flex; flex-direction: column; flex: 1; min-height: 0 }
+.page .scroll { padding: 0 var(--pad) 14px }
+#count-banner {
+  display: flex; flex-direction: column; justify-content: center;
+  background: #1d4dd0 url('/river.svg') center/cover no-repeat; color: #fff;
+  padding: 0 20px; height: clamp(96px, 12.5vh, 119px); border-radius: 15px;
+}
+.scope { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 550; letter-spacing: .04em; color: #edf4ff }
+.scope svg { width: 16px; height: 16px }
+.numbers { display: flex; align-items: baseline; font-size: 13px; font-weight: 550; line-height: 1.1; gap: 7px; margin-top: 5px }
+.numbers strong { font: 660 38px/1.12 "Inter","Segoe UI",sans-serif; letter-spacing: -.025em }
+#baseline { font-size: 12px; margin-left: 3px; color: #e9f2ff; letter-spacing: .02em }
+.section-head, .area h3 { display: flex; align-items: center; gap: 8px }
+.section-head :is(h2,h3) { margin-right: auto }
+#layers-view .scroll > .section-head { padding: 15px 0 8px; gap: 14px }
+.area { padding-top: 9px; border-top: 1px solid var(--line) }
+.area + .area { margin-top: 10px }
+.area h3 { letter-spacing: .025em; overflow-wrap: anywhere }
+.area h3 svg { color: var(--accent) }
+.area .text-action { font-weight: 550; font-size: 11.5px }
+.layer-row, .layer-row label, .visibility { display: flex; align-items: center }
+.layer-row { margin: 0 -8px; padding: 0 0 0 8px; border-radius: 9px }
+.layer-row label { flex: 1; min-width: 0; min-height: var(--row); gap: 10px; color: var(--label) }
+.layer-row label svg { color: var(--mute) }
+.layer-row:has(:checked) label svg { color: var(--accent) }
+.layer-title { font-size: 13.5px; font-weight: 580; margin-right: auto; overflow-wrap: anywhere }
+.format { white-space: nowrap; font-size: 11.5px; font-weight: 550; color: var(--mute); line-height: 1.4; text-align: right }
+.format.palette { letter-spacing: .04em }
+.layer-row:has(:checked) .format { color: var(--accent) }
+.row-info { color: var(--mute); width: 32px; height: 34px; margin-left: 2px }
+input[type=checkbox] {
+  flex: none; appearance: none; width: 18px; height: 18px; margin: 0;
+  border: 1.5px solid #aab8cb; border-radius: 5px; background: var(--surface);
+}
+input[type=checkbox]:checked {
+  background: var(--blue) center/14px no-repeat url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='m3 8 3.4 3.4L13 4.8'/%3E%3C/svg%3E");
+  border-color: var(--blue);
+}
+.actions {
+  display: grid; grid-template-columns: .9fr 1.1fr; gap: 10px; padding: 17px var(--pad) 19px;
+  border-top: 1px solid var(--line); flex: none;
+}
+.actions button { padding-inline: 5px; font-size: 13.5px }
+
+/* 凡例と地点照会 */
+.subhead {
+  display: flex; align-items: center; padding: 10px calc(var(--pad) - 7px);
+  gap: 8px; border-block: 1px solid var(--line);
+}
+.subhead h2 { margin-right: auto }
+#legend-view .scroll, #point-view .scroll { padding-top: 21px; font-size: 13px; overflow-wrap: anywhere }
+.field-label { display: block; margin-bottom: 8px; color: var(--mute); font-size: 12px; font-weight: 600 }
+select {
+  display: block; width: 100%; padding: 10px 9px; border-radius: 10px; font-weight: 600;
+  border: 1px solid var(--edge); background: var(--surface); text-overflow: ellipsis;
+}
+.visibility, .opacity { justify-content: space-between; gap: 12px; font-weight: 570; margin-top: 16px }
+.opacity { display: flex; align-items: center }
+.opacity input { flex: 1; min-width: 0; margin: 0; accent-color: var(--blue) }
+output { width: 38px; text-align: right; color: var(--accent); font-variant-numeric: tabular-nums }
+#legend-content { margin-top: 20px; border-top: 1px solid var(--line); line-height: 1.75 }
+#legend-content h3 { margin: 18px 0 9px }
+#legend-content p, details p { white-space: pre-line; color: var(--label); line-height: 1.8 }
+.lg-row { display: flex; align-items: center; min-height: 34px; gap: 11px; font-variant-numeric: tabular-nums }
+.lg-row i { flex: none; width: 22px; height: 15px; border-radius: 4px; box-shadow: inset 0 0 0 1px #0e234518 }
+.numeric-range { margin-bottom: 8px; color: var(--accent); font-size: 21px; font-weight: 700; font-variant-numeric: tabular-nums }
+.lg-note, .lg-forcing { border-top: 1px solid var(--line); margin-top: 15px; padding-top: 14px }
+.lg-note a, .lg-forcing a { margin-left: 4px; font-size: 12px }
+.lg-forcing strong { display: inline-block; margin: 5px 0; font-size: 17px }
+details { margin-top: 13px }
+summary { color: var(--accent); padding: 5px 0; font-weight: 570 }
+code { font: 12px/1.6 ui-monospace, monospace }
+.pp-title { font-weight: 690; font-size: 17px; letter-spacing: .015em }
+.pp-sub { margin-top: 5px; font-size: 12px; color: var(--mute) }
+.pp-dl { margin-top: 16px; display: grid; grid-template-columns: auto 1fr; color: var(--label) }
+.pp-dl :is(dt,dd) { padding-block: 12px; border-bottom: 1px solid var(--line) }
+.pp-dl dt { padding-right: 15px; font-weight: 550; color: var(--mute) }
+.pp-dl dd { font-variant-numeric: tabular-nums; min-width: 0 }
+#point-content > .pp-dl :is(dt,dd):first-of-type { color: var(--accent); background: var(--soft); border: 0; padding: 14px 10px }
+#point-content > .pp-dl dt:first-of-type { display: flex; align-items: center; border-radius: 12px 0 0 12px }
+#point-content > .pp-dl dd:first-of-type { border-radius: 0 12px 12px 0; font-size: 17px }
+details .pp-dl { margin-top: 0 }
+.pp-warn { color: #c15621 }
+#coordinates { margin-top: 13px; font-variant-numeric: tabular-nums; font-size: 12px; color: var(--mute); user-select: all }
+
+/* 地図・検索・背景切り替え */
+#stage { position: relative; flex: 1 1 0; min-width: 0 }
+#map { position: absolute; inset: 0 }
+#map canvas.queryable { cursor: crosshair }
+#map canvas.queryable:active { cursor: grabbing }
+#bar {
+  position: absolute; top: calc(var(--gutter) + env(safe-area-inset-top)); left: var(--gutter);
+  right: var(--gutter); display: flex; align-items: center; gap: 12px; pointer-events: none; z-index: 3;
+}
+#bar > * { pointer-events: auto }
+#finder { width: clamp(310px, 30vw, 418px); max-width: 100%; min-width: 0; position: relative }
+#input-wrap { display: flex; align-items: center; height: 50px; gap: 12px; padding: 0 13px 0 17px; color: var(--mute) }
+#input-wrap:focus-within { box-shadow: var(--shadow), 0 0 0 2px #548eff }
+#input-wrap input { width: 0; flex: 1; min-width: 0; outline: none; background: transparent; border: 0; padding: 0; color: var(--ink); height: 100%; font-weight: 550 }
+#input-wrap input::placeholder { color: var(--mute); opacity: .95; font-size: 13px; letter-spacing: .025em }
+#input-wrap input::-webkit-search-cancel-button { display: none }
+#input-wrap:has(input[aria-expanded=true]) kbd { display: none }
+kbd { width: 21px; text-align: center; font: 13px/21px "Segoe UI", sans-serif; color: var(--accent); border: 1px solid var(--line); background: var(--hover); border-radius: 5px }
+#suggestions, #bases { position: absolute; top: calc(100% + 10px); left: 0; right: 0; overflow-y: auto; overscroll-behavior: contain; max-height: min(60dvh, 520px); padding: 7px }
+#hits [role=option], #bases button { width: 100%; padding: 11px; display: flex; align-items: center; border-radius: 9px; gap: 9px; text-align: left; font-weight: 560; font-size: 13px; cursor: pointer }
+#hits [role=option] + [role=option] { margin-top: 2px }
+#hits [aria-selected=true] { color: var(--accent); background: var(--soft) }
+#hits svg { color: var(--mute) }
+#hits span { margin-right: auto; overflow-wrap: anywhere }
+#hits small { color: var(--mute); font-size: 11px; text-align: right; flex: none }
+#search-alert:not(:empty) { font-size: 13px; padding: 10px; color: var(--mute) }
+#tools { position: relative; margin-left: auto }
+#bases-btn { height: var(--control); padding: 0 15px; font-size: 13px; font-weight: 600; gap: 9px }
+#bases-btn span:last-child svg { width: 14px }
+#bases-btn[aria-expanded=true] { color: var(--accent); background: var(--soft) }
+#bases { left: auto; width: 200px }
+#bases button[aria-pressed=true] { color: var(--accent); background: var(--soft) }
+#bases button[aria-pressed=true]::after { content: ''; flex: none; width: 5px; height: 10px; border: solid; border-width: 0 2px 2px 0; transform: rotate(45deg); margin: 0 4px 3px auto }
+#theme-btn { margin-top: 6px; border-top: 1px solid var(--line) }
+#map .maplibregl-ctrl-bottom-right {
+  bottom: 52px; right: var(--gutter); display: flex; flex-direction: column; gap: 12px;
+}
+#map .maplibregl-ctrl-group { background: var(--surface); box-shadow: var(--shadow); border-radius: 13px; margin: 0; padding: 0; overflow: hidden }
+#map .maplibregl-ctrl-group button { color: var(--ink); height: var(--control); width: var(--control); border-radius: 0 }
+#map .maplibregl-ctrl-group button + button { position: relative; border: none }
+#map .maplibregl-ctrl-group button + button::before { content: ''; position: absolute; top: 0; inset-inline: 8px; height: 1px; background: var(--line) }
+#map .maplibregl-ctrl-group button:focus-visible { outline-offset: -3px }
+#map .maplibregl-ctrl-group button span { opacity: .84 }
+[data-theme=dark] .maplibregl-ctrl-icon { filter: invert(1) }
+#map .maplibregl-ctrl-scale {
+  margin: 0 0 14px var(--gutter); border-top: none; border-width: 1px; border-color: var(--mute);
+  color: var(--ink); background: color-mix(in srgb, var(--surface) 65%, transparent); font: 10px/16px "Segoe UI", sans-serif;
+}
+#mode {
+  display: flex; align-items: center; gap: 12px; position: absolute; bottom: 46px; left: var(--gutter);
+  padding: 5px 14px; font-size: 12px; font-weight: 560; color: var(--label); min-height: 39px;
+}
+#app[data-view=point] #mode, #app.expanded #mode { display: none }
+#mode-label { text-wrap: balance }
+#mode .text-action { min-height: 31px }
+#credits {
+  position: absolute; right: 0; bottom: 0; padding: 3px 9px; font-size: 10px; border-top-left-radius: 7px;
+  background: color-mix(in srgb, var(--surface) 91%, transparent); color: var(--label);
+}
+#credits a { color: inherit; border-left: 1px solid var(--edge); padding-left: 6px; margin-left: 4px; text-decoration: none }
+#notice, #empty, #status {
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: 48px; max-width: calc(100% - 165px);
+  padding: 10px 16px; border-radius: 12px; font-weight: 550; font-size: 13px; width: max-content; overflow-wrap: anywhere;
+}
+#empty, #status { display: flex; gap: 10px; align-items: center }
+#status { padding-block: 14px }
+#notice { z-index: 2 }
+#about {
+  width: min(540px, calc(100vw - 30px)); padding: 0; border: none; border-radius: 19px;
+  color: var(--ink); background: var(--surface); box-shadow: var(--shadow);
+}
+#about[open] { display: flex; flex-direction: column; max-height: 84dvh }
+#about::backdrop { background: #0b1c3f60; backdrop-filter: blur(3px) }
+#about header { display: flex; flex: none; align-items: center; justify-content: space-between; padding: 13px 15px 13px 24px; border-bottom: 1px solid var(--line) }
+#about .scroll { padding: 0 24px 20px; color: var(--label); font-size: 13px; overflow-wrap: anywhere }
+#about h3 { color: var(--ink); margin: 20px 0 7px }
+#about p { line-height: 1.8; margin-bottom: 9px }
+#about pre { white-space: pre-wrap; font-size: 11px }
+#build-ver { display: block; margin-top: 14px; color: var(--mute) }
 #diag-hud {
-  position: fixed;
-  top: 8px;
-  right: 8px;
-  z-index: 9999;
-  max-width: 60vw;
-  max-height: 70vh;
-  overflow: auto;
-  padding: 8px 10px;
-  background: rgba(0, 0, 0, 0.82);
-  color: #d6f5c8;
-  font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  pointer-events: none;
-  white-space: normal;
-  word-break: break-all;
+  position: absolute; bottom: 48px; left: 36%; z-index: 7; width: 48vw; max-height: 38vh; overflow: auto;
+  padding: 8px; background: #000c; color: #9cffa2; font: 11px/1.4 monospace; pointer-events: none;
+}
+@media (hover:hover) {
+  .soft:hover, .quiet:hover, .layer-row:hover, #hits [role=option]:hover, #bases button:hover, #bar button.floating:hover { background: var(--hover) }
+  .solid:hover { background: #134dd2 }
+  .text-action:enabled:hover, #credits :is(a, button):hover { text-decoration: underline; text-underline-offset: 3px }
+  .row-info:hover { color: var(--accent) }
+  #map .maplibregl-ctrl-group button:enabled:hover { background-color: var(--hover) }
 }
 
-#diag-hud b {
-  color: #fff;
+@media (min-width: 761px) {
+  #app.collapsed #panel { display: none }
+  #app.collapsed #restore { display: flex }
+}
+@media (min-width: 761px) and (max-height: 835px) {
+  :root { --row: clamp(36px, calc((100dvh - 430px) / 8), 47px) }
+  #brand { height: 72px }
+  #count-banner { height: 98px }
+  #layers-view .scroll > .section-head { padding-block: 9px 5px }
+  .area { padding-top: 5px }
+  .area + .area { margin-top: 5px }
+  .actions { padding-block: 13px }
+}
+@media (min-width: 761px) and (max-width: 1040px) {
+  :root { --gutter: 16px; --pad: 19px; --rail: 330px; --control: 42px }
+  #bar { gap: 9px }
+  #bases-btn { width: var(--control); padding: 0 }
+  #bases-btn span:not(:first-child), kbd { display: none }
+  #finder { flex: 1; max-width: 365px }
+  #input-wrap { gap: 6px; padding-inline: 11px; height: 44px }
 }
 
-#diag-hud u {
-  display: inline-block;
-  margin-top: 4px;
-  color: #7fd0ff;
-  text-decoration: none;
-  font-weight: 700;
+@media (max-width: 760px) {
+  :root {
+    --gutter: 13px; --control: 43px; --pad: 20px; --row: 47px;
+    --peek: calc(102px + env(safe-area-inset-bottom));
+  }
+  #app { display: block; position: relative }
+  #stage { position: absolute; inset: 0 0 var(--peek) }
+  #panel {
+    position: absolute; bottom: 0; inset-inline: 0; padding-bottom: env(safe-area-inset-bottom);
+    border-radius: 22px 22px 0 0; box-shadow: 0 -5px 23px #17294f1c;
+    height: calc(var(--peek) + 12px); overflow: hidden; transition: height .24s cubic-bezier(.22,.75,.13,1);
+  }
+  #app.expanded #panel { height: min(81dvh, 860px) }
+  #app.expanded[data-view=point] #panel { height: min(52dvh, 525px) }
+  #app.expanded[data-view=point] #stage { bottom: calc(min(52dvh, 525px) - 15px) }
+  #app.expanded[data-view=point] #map .maplibregl-ctrl-bottom-right { display: none }
+  #mobile-head { display: block; flex: none }
+  #handle { width: 100%; height: 24px; display: grid; place-items: center; touch-action: none }
+  #handle span { width: 38px; height: 4px; background: var(--edge); border-radius: 6px }
+  .mobile-row { padding: 0 var(--pad); display: flex; align-items: center; gap: 9px }
+  .mobile-stat { margin-right: auto; line-height: 1.2; font-size: 12px; white-space: nowrap }
+  .mobile-stat strong { font: 700 25px/1.24 "Segoe UI", sans-serif; margin-right: 2px }
+  .mobile-stat span { display: block; color: var(--mute); font-size: 11.5px; font-weight: 550 }
+  .mobile-row :is(.soft,.solid) { font-size: 13px; min-height: 41px; padding: 0 14px; gap: 6px }
+  #mobile-current { margin: 6px var(--pad) 0; font-size: 11px; color: var(--label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  #app:not(.expanded) :is(.page,#mobile-close), #app.expanded :is(#mobile-layers,#mobile-current),
+  #app.expanded:not([data-view=layers]) .mobile-row { display: none }
+  #brand, #count-banner, #show-legend, #input-wrap kbd, #input-wrap .magnifier { display: none }
+  #show-map { display: flex }
+  .actions { padding-block: 12px }
+  .subhead { border-top: 0; padding-block: 0 10px }
+  .subhead button { width: 39px; height: 39px }
+  .text-action { min-height: 36px; font-size: 13px }
+  #layers-view .scroll > .section-head { padding-block: 6px }
+  .area + .area { margin-top: 6px }
+  .layer-title { font-size: 14px }
+  input[type=checkbox] { width: 19px; height: 19px }
+  .row-info { height: 40px; width: 37px }
+  #point-view .scroll { padding-block: 13px }
+  .pp-dl { margin-top: 10px }
+  .pp-dl :is(dt,dd) { padding-block: 9px }
+  #bar { gap: 9px }
+  #finder { flex: 1 }
+  #input-wrap { height: 47px; gap: 9px; padding: 0 9px; border-radius: 14px }
+  #input-wrap input { font-size: 16px }
+  #input-wrap input::placeholder { font-size: 13px; letter-spacing: -.02em }
+  .mobile-mark { display: block }
+  #bases-btn { width: var(--control); padding: 0 }
+  #bases-btn span:not(:first-child) { display: none }
+  #bar:has(input[aria-expanded=true]) :is(#info,#tools) { display: none }
+  #suggestions { max-height: min(53dvh, 430px) }
+  #mode { max-width: calc(100% - 90px); font-size: 11.5px; padding: 4px 11px; gap: 9px; bottom: 64px }
+  #mode .text-action { font-size: 11.5px }
+  #map .maplibregl-ctrl-bottom-right { bottom: 56px; gap: 10px }
+  #credits { bottom: 12px; font-size: 9px; border-radius: 7px 0 0 0; padding: 3px 6px }
+  #map .maplibregl-ctrl-scale { margin-bottom: 36px }
+  #status, #notice, #empty { font-size: 12px; bottom: 62px; padding: 8px 12px; max-width: calc(100% - 130px) }
+  #status, #empty { flex-direction: column; gap: 2px }
+  #app.expanded #notice { bottom: auto; top: 76px; z-index: 6; max-width: calc(100% - 40px) }
+  #app.expanded #empty { visibility: hidden }
 }
-
-/* ---- ハザードマップビューワ固有 ---- */
-
-/* データセットが読めないときの案内 */
-.status {
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--warn-bg, rgba(255, 180, 60, 0.14));
-  border: 1px solid var(--line-2);
-  color: var(--ink);
-  font-size: 12px;
-  line-height: 1.7;
+@media (max-width: 389px) {
+  :root { --pad: 15px; --gutter: 10px; --control: 40px }
+  #bar, .mobile-row, #input-wrap { gap: 6px }
+  .mobile-row :is(.soft,.solid) { padding-inline: 10px; gap: 5px }
+  #input-wrap input::placeholder { font-size: 12px }
+  .layer-row label { gap: 6px }
+  .layer-title { font-size: 13px }
+  .row-info { width: 31px }
+  #hits small { max-width: 100px }
 }
-
-.status code {
-  font-size: 11.5px;
-  word-break: break-all;
+@media (max-width: 350px) {
+  #mobile-legend svg { display: none }
+  #input-wrap input::placeholder { font-size: 11px }
+  .mobile-row :is(.soft,.solid) { padding-inline: 9px }
+  .actions button { font-size: 12px; gap: 6px }
 }
-
-/* パネル下部の操作ヒント */
-.hint {
-  margin: 12px 0 0;
-  color: var(--ink-3);
-  font-size: 11.5px;
-  line-height: 1.7;
+@media (max-width: 760px) and (max-height: 590px) {
+  :root { --peek: calc(74px + env(safe-area-inset-bottom)); --control: 36px }
+  #handle { height: 20px }
+  #mobile-current { display: none }
+  #map .maplibregl-ctrl-bottom-right { bottom: 36px; gap: 6px }
+  #map .maplibregl-ctrl-compass { display: none }
+  #app.expanded[data-view=point] #panel { height: 80dvh }
+  #app.expanded[data-view=point] #stage { bottom: var(--peek) }
+  .actions { padding-block: 7px }
 }
-
-/* 数値PNG は色見本を持たないので、復号式と値域をテキストで示す */
-.lg-note {
-  color: var(--ink-2);
-  font-size: 11.5px;
-  line-height: 1.8;
-}
-
-.lg-note code {
-  display: inline-block;
-  margin: 2px 0;
-  font-size: 11px;
-  word-break: break-all;
-}
-
-/* 「この範囲へ」ボタン。データセットごとに対象地域が違うため各行に置く */
-.zoom-btn {
-  margin: 6px 0 2px;
-}
-
-/* 凡例に無い色が出た＝仕様違反。ポップアップで目立たせる */
-.pp-warn {
-  color: #d9480f;
-  font-size: 11px;
-}
-
-:root[data-theme='dark'] .pp-warn {
-  color: #ffa94d;
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important }
 }

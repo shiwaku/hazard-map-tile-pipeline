@@ -60,7 +60,7 @@ data/
 
 [公開デモ](https://shiwaku.github.io/hazardmap-tile-pipeline/)の収録対象は[公開設定](../config/pages-tiles.json)にある洪水8レイヤーです。`config/validation/` の設定で生成したものはローカル検証用です。加工したタイルを再配布する前に、配布元の条件を確認してください。
 
-[Apache License 2.0](../LICENSE) はパイプラインのコードに適用されます。元データは配布元の利用条件に従います。
+パイプラインのコードは [Apache License 2.0](../LICENSE)、ビューワのコードは [MIT License](../viewer/LICENSE) です。元データや加工したタイルには、各配布元の利用条件が適用されます。
 タイルを配信する場合は、元データの出典や加工した旨を設定の `ATTRIBUTION` に記入してください。`tiles.json` の `attribution` に反映されます。
 
 ## 検算用の地域別降雨表

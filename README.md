@@ -20,6 +20,8 @@
 
 現在のデモは3地域の**洪水8レイヤー**です。表のリンクで地図を開き、地点をクリックしてください。色で浸水の程度を見たいときは「区分」、丸めた値を知りたいときは「数値」を選びます。照会には最大ズームの画素を使います。
 
+[ビューワの操作方法](docs/usage.md#レイヤーと地点の操作)では、地域・指標の検索、複数レイヤーの重ね合わせ、地図の共有方法を紹介しています。
+
 | 地域 | 浸水深 | 浸水継続時間 |
 |---|---|---|
 | 名古屋市 | [区分](https://shiwaku.github.io/hazardmap-tile-pipeline/?layer=nagoya-depth-palette)・[数値（m）](https://shiwaku.github.io/hazardmap-tile-pipeline/?layer=nagoya-depth-numeric) | [区分](https://shiwaku.github.io/hazardmap-tile-pipeline/?layer=nagoya-duration-palette)・[数値（分、推定）](https://shiwaku.github.io/hazardmap-tile-pipeline/?layer=nagoya-duration-numeric) |
@@ -95,4 +97,10 @@ Node.js 22 と npm を用意し、初回とビューワの変更時に1行目を
 
 降雨の対象面積はどちらの図にも記載がありません。名古屋市の洪水レイヤーには市全域を代表する一つの雨量を設定していません。[前提降雨の設定と検算](docs/usage.md#前提降雨を記録する)も参照してください。
 
-[データの出典と利用条件](data/README.md)　[設計と実装](docs/design.md)　[コードのライセンス](LICENSE)
+## ライセンス
+
+- タイル生成パイプラインのコードには [Apache License 2.0](LICENSE) が適用されます。
+- [ビューワ](viewer/)のコードには [MIT License](viewer/LICENSE) が適用されます。地図スタイルと同梱ライブラリには[各提供元の条件](viewer/public/third-party-notices.txt)があります。
+- 原典と生成したタイルの利用・再配布には[データごとの利用条件](data/README.md)を確認してください。
+
+[設計と実装](docs/design.md)
