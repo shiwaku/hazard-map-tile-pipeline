@@ -28,6 +28,10 @@ SAMPLES = {
 MLIT_SAMPLE = {"ishikawa-saigawa-mm": ("ishikawa-saigawa/MAXALL.SHP", "浸水深", 1397147, 18)}
 
 
+# SHP の先頭を1件目とするレコード番号と原値。この組以外の同値重複は許可しない。
+KNOWN_DUPLICATES = {"nagoya-tsunami-start": ((740314, 741228, 90),)}
+
+
 def read_source(pattern, field, count):
     folder, glob = pattern.split("/")
     paths = list((ROOT / "data" / folder).rglob(glob))
@@ -72,16 +76,28 @@ def transform(xy, src, dst):
     return result
 
 
-def report(label, keys, expected, actual, tolerance):
+def report(label, keys, expected, actual, tolerance, known=()):
     missing = np.isnan(actual)
     changed = (~missing) & (np.abs(expected - actual) > tolerance)
-    duplicates = len(keys) - len(np.unique(keys))
-    print(f"  {label}　同一画素に入った重複分 {duplicates:,} 件　"
+    # 画素内を原値でも並べ、同じ画素の同値・異値の重複分を分けて集計する。
+    order = np.lexsort((expected, keys))
+    left, right = order[:-1], order[1:]
+    repeated = keys[left] == keys[right]
+    duplicates = int(repeated.sum())
+    same = int((repeated & (expected[left] == expected[right])).sum())
+    allowed = sum(keys[i - 1] == keys[j - 1] and expected[i - 1] == expected[j - 1] == value
+                  for i, j, value in known)
+    unexpected = duplicates - allowed
+    print(f"  {label}　同一画素に入った重複分 {duplicates:,} 件（同値 {same:,} 件、"
+          f"異値 {duplicates - same:,} 件、既知 {allowed:,} 件、想定外 {unexpected:,} 件）　"
           f"値違い {changed.sum():,} 件　透明化 {missing.sum():,} 件", flush=True)
-    return not (missing | changed).any()
+    if unexpected:
+        examples = [(int(i + 1), int(j + 1)) for i, j in zip(left[repeated][:10], right[repeated][:10])]
+        print(f"    重複した原典レコード番号の例 {examples}")
+    return unexpected == 0 and not (missing | changed).any()
 
 
-def check_raster(path, xy, crs, expected, tolerance):
+def check_raster(path, xy, crs, expected, tolerance, known=()):
     with gdal.Open(str(path)) as raster:
         coords = transform(xy, crs, raster.GetSpatialRef())
         x0, dx, _, y0, _, dy = raster.GetGeoTransform()
@@ -93,10 +109,10 @@ def check_raster(path, xy, crs, expected, tolerance):
         actual = np.full(len(xy), np.nan)
         actual[inside] = band.ReadAsArray()[row[inside], col[inside]]
         actual[actual == band.GetNoDataValue()] = np.nan
-    return report("拡大前", row * w + col, expected, actual, tolerance)
+    return report("拡大前", row * w + col, expected, actual, tolerance, known)
 
 
-def check_tiles(path, xy, crs, expected, tolerance, zoom, unit=""):
+def check_tiles(path, xy, crs, expected, tolerance, zoom, unit="", known=()):
     read = MemorySource(path.read_bytes())
     meta = Reader(read).metadata()
     if meta["maxzoom"] != zoom:
@@ -139,7 +155,7 @@ def check_tiles(path, xy, crs, expected, tolerance, zoom, unit=""):
             actual[indices[alpha != 0]] = np.inf
             for color, code in codes.items():
                 actual[indices[(alpha == 255) & (rgb == color)]] = code
-    return report(f"ZL{zoom}", y * world + x, expected, actual, tolerance)
+    return report(f"ZL{zoom}", y * world + x, expected, actual, tolerance, known)
 
 
 def main():
@@ -156,7 +172,8 @@ def main():
         print(f"{name}　{field}　{count:,} 件", flush=True)
         xy, expected, crs = read_source(pattern, field, count)
         tolerance = .0005 if field in ("I_S", "浸水深") else 0
-        ok &= check_raster(args.output / name / "work/value.tif", xy, crs, expected, tolerance)
+        known = KNOWN_DUPLICATES.get(name, ())
+        ok &= check_raster(args.output / name / "work/value.tif", xy, crs, expected, tolerance, known)
         if args.mlit and args.site is None:
             # 公開用のサイトを触らず、今回検証する1レイヤーだけをまとめる。
             with tempfile.TemporaryDirectory() as tmp:
@@ -166,7 +183,7 @@ def main():
         else:
             site = args.site or ROOT / "_site"
             ok &= check_tiles(site / f"{name}.pmtiles", xy, crs, expected, tolerance, zoom,
-                              unit="m" if args.mlit else "")
+                              unit="m" if args.mlit else "", known=known)
     if not ok:
         raise SystemExit(1)
 

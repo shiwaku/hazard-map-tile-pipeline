@@ -10,21 +10,24 @@ from tempfile import NamedTemporaryFile
 
 from make_dataset_index import scan
 from PIL import Image, features
-from pmtiles.reader import Reader, all_tiles
+from pipeline_state import check_output
+from pmtiles.reader import Reader
 from pmtiles.tile import Compression, TileType, zxy_to_tileid
 from pmtiles.writer import write
+from tile_coverage import TileCoverage, checked_tiles, known_points, png_xyz
+from value_checks import check_metadata
 
 
-def tile_paths(folder):
+def tile_paths(folder, meta=None):
     """PMTilesのタイルID順に並べ、近くのタイルをまとめて書く。"""
+    coverage = TileCoverage(folder.parent.name, meta if meta is not None else archive_metadata(folder))
     tiles = []
-    for path in folder.glob("*/*/*.png"):
-        xyz = (int(path.parent.parent.name), int(path.parent.name), int(path.stem))
-        if min(xyz) < 0:
-            raise ValueError(f"負のタイル座標: {path}")
+    for path in folder.rglob("*.png"):
+        xyz = png_xyz(folder, path)
+        coverage.check_xyz(xyz)
         tiles.append((zxy_to_tileid(*xyz), xyz, path))
     if not tiles:
-        raise ValueError(f"PNGが無い: {folder}")
+        raise ValueError(f"{folder}: 最大ズーム z={coverage.maximum} を含む PNG がありません")
     return sorted(tiles)
 
 
@@ -43,6 +46,7 @@ def archive_metadata(folder):
     meta = json.loads((folder / "tiles.json").read_text(encoding="utf-8"))
     if meta["format"] != "png" or meta.get("scheme", "xyz") != "xyz":
         raise ValueError(f"XYZのPNGタイルが必要: {folder}")
+    check_metadata(meta)
     # 配信先ではXYZと凡例ファイルを使わず、アーカイブだけで解釈できるようにする。
     meta.pop("tiles")
     meta.pop("tilejson", None)
@@ -76,7 +80,7 @@ def archive_header(meta):
     }
 
 
-def verify(path, tiles, meta):
+def verify(path, tiles, meta, layer=None, points=()):
     """重複排除されたタイルも展開して、全座標と透明部分を含む全画素を比較する。"""
     with path.open("rb") as src:
         def read(offset, length):
@@ -88,18 +92,21 @@ def verify(path, tiles, meta):
         if (header["tile_type"] != TileType.WEBP or
                 header["addressed_tiles_count"] != len(tiles) or archive.metadata() != meta):
             raise ValueError(f"PMTilesの形式・枚数・メタデータが不一致: {path}")
-        for (_, expected, png), (xyz, data) in zip(tiles, all_tiles(read), strict=True):
-            if xyz != expected or data[12:16] != b"VP8L":
-                raise ValueError(f"座標または可逆WebPの形式が不一致: {png}")
+        packed_tiles = checked_tiles(read, header, meta, layer or path.stem, points)
+        for (_, expected, png), (xyz, data) in zip(tiles, packed_tiles, strict=True):
+            if xyz != expected:
+                raise ValueError(f"座標が不一致: {png}")
             with Image.open(png) as original, Image.open(BytesIO(data)) as packed:
                 if (original.size != packed.size or
                         original.convert("RGBA").tobytes() != packed.convert("RGBA").tobytes()):
                     raise ValueError(f"PMTiles内の画素が元PNGと不一致: {png}")
 
 
-def pack(folder, target):
-    tiles = tile_paths(folder)
+def pack(folder, target, *, points=()):
+    check_output(folder)
     meta = archive_metadata(folder)
+    tiles = tile_paths(folder, meta)
+    layer = folder.parent.name
     with NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
         path = Path(tmp.name)
     try:
@@ -109,7 +116,7 @@ def pack(folder, target):
                 for tile_id, data in pool.map(encode, tiles[start:start + 256]):
                     writer.write_tile(tile_id, data)
             writer.finalize(archive_header(meta), meta)
-        verify(path, tiles, meta)
+        verify(path, tiles, meta, layer, [*known_points(layer), *points])
         path.replace(target)
     finally:
         path.unlink(missing_ok=True)

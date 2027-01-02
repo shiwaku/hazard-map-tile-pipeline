@@ -11,6 +11,7 @@ from mlit_tables import (
     DEPTH,
     LEVEL,
     RISK,
+    check_labels,
     csv_cells,
     header,
     quantity,
@@ -42,7 +43,7 @@ def select_files(root, relative):
     return matches
 
 
-def metadata_for(root, path, table, encoding):
+def metadata_path(root, path):
     """対象のフォルダから上位の METADATA.CSV を探す。他ケースの索引を再帰探索しない。"""
     folder = path.parent
     while True:
@@ -50,11 +51,16 @@ def metadata_for(root, path, table, encoding):
         if choices:
             if len(choices) > 1 or not choices[0].resolve().is_relative_to(root):
                 raise ValueError("METADATA.CSV を一意に特定できません")
-            break
+            return choices[0]
         if folder == root:
-            return {}
+            return None
         folder = folder.parent
-    meta = choices[0]
+
+
+def metadata_for(root, path, table, encoding):
+    meta = metadata_path(root, path)
+    if meta is None:
+        return {}
     group = "浸水深(最大包絡)データ" if table.envelope and table.columns == DEPTH else "その他データ"
     wanted = {
         ("識別情報", "地理境界ボックス"): "datum",
@@ -236,6 +242,7 @@ def inspect_source(args, legend, stage):
     root = Path(args.src_dir).resolve()
     paths = select_files(root, args.mlit_file)
     table = table_for(paths[0].name, indicator[0], args.value_field)
+    check_labels(table.hazard, table.field, indicator[1], indicator[3])
     coded = table.columns == RISK
     allowed = ("auto", "rank") if coded else ("auto", "quantity", "depth")
     if args.value_kind not in allowed:

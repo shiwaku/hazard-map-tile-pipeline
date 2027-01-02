@@ -3,11 +3,15 @@
 import argparse
 import hashlib
 import json
+import math
 import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+
+from tile_coverage import SPECS
+from value_checks import check_metadata
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "config/pages-tiles.json"
@@ -52,6 +56,56 @@ def assets(config):
     return files
 
 
+def finite_number(value):
+    return type(value) in (float, int) and math.isfinite(value)
+
+
+def specifications(ids):
+    """ダウンロード先・ファイル名・生成したメタデータとは独立した公開条件。"""
+    specs = read_json(SPECS)
+    for name in ids:
+        spec = specs.get(name)
+        if not spec or not isinstance(spec, dict):
+            raise ValueError(f"{name}: 公開条件が {SPECS.name} にありません")
+        if (not all(isinstance(spec.get(k), str) and spec[k] for k in ("hazard", "indicator"))
+                or not isinstance(spec.get("unit"), str) or spec.get("tile_type") not in ("numeric", "palette")):
+            raise ValueError(f"{name}: 災害種別・指標・単位・形式を確認してください")
+        points = spec.get("points")
+        if (not isinstance(points, list) or not points or
+                any(not isinstance(p, list) or len(p) != 2 or
+                    not all(map(finite_number, p)) for p in points)):
+            raise ValueError(f"{name}: 検査地点を経度・緯度の順で指定してください")
+        if spec["tile_type"] == "numeric" and (
+                not all(finite_number(spec.get(k)) for k in ("factor", "offset"))
+                or spec["factor"] <= 0):
+            raise ValueError(f"{name}: 公開条件の係数・オフセットを確認してください")
+    return specs
+
+
+def check_layer(name, spec, meta):
+    indicator = meta.get("indicator") or {}
+    dp = meta.get("datapng") or {}
+    if not isinstance(indicator, dict) or not isinstance(dp, dict):
+        raise TypeError(f"{name}: indicator または datapng の形式が不正です")
+    actual = {"hazard": indicator.get("hazard"), "indicator": indicator.get("name"),
+              "unit": indicator.get("unit", ""), "tile_type": dp.get("tile_type")}
+    if spec["tile_type"] == "numeric":
+        encoding = dp.get("numeric")
+        if isinstance(encoding, dict):
+            actual.update(factor=encoding.get("factor"), offset=encoding.get("offset"))
+    else:
+        encoding = meta.get("legend")
+    for field, value in actual.items():
+        if value != spec[field] or isinstance(value, bool):
+            raise ValueError(f"{name}: {field} の期待値 {spec[field]!r}、実際の値 {value!r}")
+    if not encoding or not isinstance(encoding, dict):
+        raise ValueError(f"{name}: 復号設定の期待値 {spec['tile_type']!r}、実際の値 {encoding!r}")
+    if encoding.get("unit", "") != spec["unit"]:
+        raise ValueError(f"{name}: 復号単位の期待値 {spec['unit']!r}、実際の値 {encoding.get('unit')!r}")
+    if encoding.get("indicator", indicator) != indicator:
+        raise ValueError(f"{name}: 凡例の指標の期待値 {indicator!r}、実際の値 {encoding['indicator']!r}")
+
+
 def verify(config, folder):
     files = assets(config)
     for name, checksum in files.items():
@@ -60,17 +114,21 @@ def verify(config, folder):
     rows = read_json(folder / INDEX)["datasets"]
     if [row["id"] for row in rows] != list(config["layers"]):
         raise ValueError("datasets.json の公開対象または順序が設定と異なります")
+    specs = specifications(config["layers"])
     for row in rows:
         if (row["pmtiles"] != row["id"] + ".pmtiles" or row["metadata"]["format"] != "webp"
                 or "tilejson" in row):
             raise ValueError(f"datasets.json のファイル指定が不正です: {row['id']}")
+        check_layer(row["id"], specs[row["id"]], row["metadata"])
+        check_metadata(row["metadata"])
     return files
 
 
-def metadata(path):
+def metadata(path, *, points=(), spec=None):
     # この依存はローカルでの公開準備時だけ必要。配信時はファイル全体のハッシュを使う。
     from pmtiles.reader import Reader
     from pmtiles.tile import TileType
+    from tile_coverage import checked_tiles
 
     with path.open("rb") as fp:
         def read(offset, length):
@@ -81,26 +139,40 @@ def metadata(path):
         header = archive.header()
         if header["tile_type"] != TileType.WEBP or not header["addressed_tiles_count"]:
             raise ValueError(f"WebP タイルがありません: {path}")
-        return archive.metadata()
+        meta = archive.metadata()
+        if spec is not None:
+            check_layer(path.stem, spec, meta)
+            points = spec["points"]
+        check_metadata(meta)
+        for _ in checked_tiles(read, header, meta, path.stem, points):
+            pass
+        return meta
 
 
 def prepare(source, folder, tag, ids):
     """公開対象だけを空のフォルダーに集め、一覧は各 PMTiles のメタデータから作る。"""
     check_ids(tag, ids)
-    folder.mkdir(parents=True, exist_ok=False)
-    rows = []
-    layers = {}
-    for name in ids:
-        file = f"{name}.pmtiles"
-        src, dst = source / file, folder / file
-        if src.is_symlink() or not src.is_file():
-            raise ValueError(f"公開元に通常ファイルが必要です: {src}")
-        shutil.copyfile(src, dst)
-        rows.append({"id": name, "pmtiles": file, "metadata": metadata(dst)})
-        layers[name] = digest(dst)
-    write_json(folder / INDEX, {"datasets": rows})
-    config = {"tag": tag, "datasets_sha256": digest(folder / INDEX), "layers": layers}
-    verify(config, folder)
+    specs = specifications(ids)
+    if folder.exists():
+        raise FileExistsError(folder)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
+        staging = Path(tmp) / "bundle"
+        staging.mkdir()
+        rows = []
+        layers = {}
+        for name in ids:
+            file = f"{name}.pmtiles"
+            src, dst = source / file, staging / file
+            if src.is_symlink() or not src.is_file():
+                raise ValueError(f"公開元に通常ファイルが必要です: {src}")
+            shutil.copyfile(src, dst)
+            rows.append({"id": name, "pmtiles": file, "metadata": metadata(dst, spec=specs[name])})
+            layers[name] = digest(dst)
+        write_json(staging / INDEX, {"datasets": rows})
+        config = {"tag": tag, "datasets_sha256": digest(staging / INDEX), "layers": layers}
+        verify(config, staging)
+        staging.rename(folder)
     return config
 
 

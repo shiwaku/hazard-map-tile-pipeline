@@ -2,10 +2,13 @@
 
 import json
 import math
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -32,10 +35,11 @@ def crs(epsg):
     return srs
 
 
-def make_grid(path, origin, step, epsg=2449, *, codes=None, as_integer=False):
+def make_grid(path, origin, step, epsg=2449, *, codes=None, as_integer=False, field="measure", encoding=None):
     with ogr.GetDriverByName("ESRI Shapefile").CreateDataSource(str(path)) as ds:
-        layer = ds.CreateLayer(path.stem, crs(epsg) if epsg else None, ogr.wkbPolygon)
-        layer.CreateField(ogr.FieldDefn("measure", ogr.OFTInteger if as_integer else ogr.OFTReal))
+        options = [f"ENCODING={encoding}"] if encoding else []
+        layer = ds.CreateLayer(path.stem, crs(epsg) if epsg else None, ogr.wkbPolygon, options=options)
+        layer.CreateField(ogr.FieldDefn(field, ogr.OFTInteger if as_integer else ogr.OFTReal))
         for row, col in np.ndindex(CODES.shape):
             x, y = origin[0] + step * col, origin[1] + step * row
             ring = ogr.Geometry(ogr.wkbLinearRing)
@@ -47,7 +51,7 @@ def make_grid(path, origin, step, epsg=2449, *, codes=None, as_integer=False):
             feat.SetGeometry(geom)
             if (col, row) != HOLE:
                 value = codes(col, row) if codes is not None else CODES[row, col] / 10000
-                feat.SetField("measure", int(value) if as_integer else float(value))
+                feat.SetField(field, int(value) if as_integer else float(value))
             layer.CreateFeature(feat)
 
 
@@ -62,13 +66,14 @@ def expected_rgba(code, kind):
     return np.dstack([np.where(valid[..., None], rgb, 0), 255 * valid]).astype("uint8")
 
 
-def read_tiles(folder, zoom):
+def read_tiles(folder, zoom, *, exact=False):
     tiles = {}
     for path in (folder / str(zoom)).glob("*/*.png"):
         with Image.open(path) as image:
             tile = np.array(image.convert("RGBA"))
         # 完全透明な画素では RGB は不問。
-        tile[tile[:, :, 3] == 0] = 0
+        if not exact:
+            tile[tile[:, :, 3] == 0] = 0
         tiles[int(path.parent.name), int(path.stem)] = tile
     return tiles
 
@@ -115,16 +120,16 @@ class ProjectedGrid(unittest.TestCase):
             shutil.copytree(ROOT / sub, self.root / sub)
         (self.root / "data").mkdir()
 
-    def pipeline(self, kind, zoom, *settings, fail=False):
+    def pipeline(self, kind, zoom, *settings, fail=False, start=1, end=None):
         conf = self.root / "grid.conf"
         conf.write_text("\n".join([
             f"DATASET_ID={kind}", "SRC_DIR=data", "VALUE_FIELD=measure", "VALUE_KIND=depth",
             f"TILE_TYPE={kind}", "RANK_DEF=colors/water-depth-6rank.json",
             f"NUM_FACTOR={FACTOR}", f"MIN_ZOOM={zoom - 1}", "PROCESSES=1", *settings, "",
-        ]), encoding="utf-8")
-        cmd = [shutil.which("bash") or "bash", "scripts/run_pipeline.sh", "grid.conf"]
-        if fail:
-            cmd.extend(["--to", "1"])
+        ]), encoding="utf-8", newline="\n")
+        cmd = [shutil.which("bash") or "bash", "scripts/run_pipeline.sh", "grid.conf", "--from", str(start)]
+        if end or fail:
+            cmd.extend(["--to", str(end or start)])
         result = subprocess.run(cmd, check=False, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 encoding="utf-8", errors="replace")
         if fail:
@@ -216,6 +221,186 @@ class ProjectedGrid(unittest.TestCase):
         self.assertEqual(missing, [0, 0])
         self.assertEqual(changed, [0, 0])
 
+    def test_mixed_numeric_fields_preserve_fractions_in_either_order(self):
+        forward = osr.CoordinateTransformation(crs(2449), crs(4326))
+        for first, second in (("a", "b"), ("b", "a")):
+            with self.subTest(integer=first):
+                source = self.root / "data" / first
+                source.mkdir()
+                make_grid(source / f"{first}.shp", (-25000, -95000), 5,
+                          codes=lambda col, row: 1 if col else 0, as_integer=True)
+                make_grid(source / f"{second}.shp", (-24920, -95000), 5,
+                          codes=lambda col, row: .75 if col else 0)
+                dst = self.pipeline("numeric", 18, f"SRC_DIR=data/{first}", "VALUE_KIND=quantity",
+                                    "NUM_FACTOR=0.01", "RANK_DEF=")
+                with ogr.Open(str(dst / "work/prepared.gpkg")) as ds:
+                    counts = Counter(f.GetField("_value") for f in ds.GetLayer())
+                self.assertEqual(counts, {0: 32, .75: 239, 1: 239})
+                with gdal.Open(str(dst / "work/value.tif")) as ds:
+                    self.assertEqual(ds.GetGeoTransform(), (-25000, 5, 0, -94920, 0, -5))
+                    values = ds.ReadAsArray()
+                tiles = read_tiles(dst / "tiles", 18)
+                meta = json.loads((dst / "tiles/tiles.json").read_text(encoding="utf-8"))
+                num = meta["datapng"]["numeric"]
+                for row, col in np.ndindex(SIDE, SIDE * 2):
+                    expected = 1 if col < SIDE else .75
+                    if col % SIDE == 0:
+                        expected = 0
+                    if (col % SIDE, row) == HOLE:
+                        expected = None
+                    raw = values[SIDE - 1 - row, col]
+                    self.assertEqual(None if raw == -9999 else raw, expected, (col, row))
+                    lon, lat, _ = forward.TransformPoint(-25000 + (col + .5) * 5, -95000 + (row + .5) * 5)
+                    x, y = pixel_indices(lon, lat, 18)
+                    pixel = tiles[x // 256, y // 256][y % 256, x % 256]
+                    code = int.from_bytes(bytes(pixel[:3]), "big", signed=True)
+                    decoded = code * num["factor"] + num["offset"] if pixel[3] else None
+                    self.assertEqual(decoded, expected, (col, row))
+
+    def test_dbf_encoding_is_per_file(self):
+        for a, b in (("東", "西"), ("西", "東")):
+            with self.subTest(cp932=a):
+                source = self.root / "data" / f"原典 {a}"
+                source.mkdir()
+                cp932 = source / f"河川 {a}.shp"
+                utf8 = source / f"河川 {b}.shp"
+                make_grid(cp932, (-25000, -95000), 5, codes=lambda col, row: 1.5, field="浸水深", encoding="CP932")
+                cp932.with_suffix(".cpg").unlink()  # LDID=0、文字コード指定なしの配布形態
+                make_grid(utf8, (-24920, -95000), 5, codes=lambda col, row: 2.5, field="浸水深", encoding="UTF-8")
+                settings = (f'SRC_DIR="data/原典 {a}"', "VALUE_FIELD=浸水深", "VALUE_KIND=quantity")
+                dst = self.pipeline("numeric", 18, *settings, end=2)
+                files = json.loads((dst / "inspect/inputs.json").read_bytes())["files"]
+                self.assertEqual({Path(f["path"]).name: f["src_encoding"] for f in files},
+                                 {cp932.name: "CP932", utf8.name: "UTF-8"})
+                report = (dst / "inspect/report.md").read_text(encoding="utf-8")
+                self.assertIn("CP932（.cpg と DBF の文字コード指定がないため仮定）", report)
+                self.assertIn(".cpg=UTF-8", report)
+                with ogr.Open(str(dst / "work/prepared.gpkg")) as ds:
+                    self.assertEqual(Counter(f.GetField("_value") for f in ds.GetLayer()), {1.5: 255, 2.5: 255})
+                utf8.with_suffix(".cpg").write_text("CP932", encoding="ascii")
+                error = self.pipeline("numeric", 18, *settings, start=2, fail=True)
+                self.assertIn(".cpg", error)
+                self.assertIn("Step 1", error)
+
+    def test_explicit_dbf_encoding_overrides_declaration(self):
+        path = self.root / "data/河川.shp"
+        make_grid(path, (-25000, -95000), 5, field="浸水深", encoding="CP932")
+        path.with_suffix(".cpg").write_text("UTF-8", encoding="ascii")
+        dst = self.pipeline("numeric", 18, "VALUE_FIELD=浸水深", "SRC_ENCODING=CP932", end=2)
+        report = (dst / "inspect/report.md").read_text(encoding="utf-8")
+        self.assertIn("CP932（設定で指定）", report)
+        with ogr.Open(str(dst / "work/prepared.gpkg")) as ds:
+            self.assertEqual(ds.GetLayer().GetFeatureCount(), 255)
+
+    def test_invalid_numeric_field_reports_its_file(self):
+        make_grid(self.root / "data/a.shp", (-25000, -95000), 5)
+        make_grid(self.root / "data/b.shp", (-24920, -95000), 5, codes=lambda col, row: -9999)
+        error = self.pipeline("numeric", 18, "VALUE_KIND=quantity", fail=True)
+        self.assertIn("b.shp", error)
+        self.assertIn("-9999", error)
+
+    def test_resume_checks_sources_settings_and_outputs(self):
+        source = self.root / "data/grid.shp"
+        make_grid(source, (-25000, -95000), 5, codes=lambda col, row: 1.50 if col else 0)
+        settings = ("VALUE_KIND=quantity", "NUM_FACTOR=0.01")
+        dst = self.pipeline("numeric", 18, *settings)
+        tj = dst / "tiles/tiles.json"
+        original = tj.read_bytes()
+        direct = subprocess.run(
+            [sys.executable, "tools/make_metadata.py", "--inputs", dst / "inspect/inputs.json",
+             "--outdir", dst / "tiles", "--factor", "0.001", "--offset", "0", "--unit", "m",
+             "--tile-url", "./{z}/{x}/{y}.png"], check=False, cwd=self.root, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+        self.assertNotEqual(direct.returncode, 0)
+        self.assertIn("NUM_FACTOR", direct.stdout)
+        self.assertEqual(tj.read_bytes(), original)
+        for setting in ("NUM_FACTOR=0.001", "NUM_OFFSET=1", "NUM_UNIT=h", "VALUE_FIELD=other",
+                        "MESH_SIZE=10", "UPSCALE=1", "MAX_ZOOM=19"):
+            with self.subTest(setting=setting):
+                error = self.pipeline("numeric", 18, *settings, setting, start=5, fail=True)
+                self.assertIn("Step 1", error)
+                self.assertEqual(tj.read_bytes(), original)
+        legend = self.root / "colors/water-depth-6rank.json"
+        old = legend.read_bytes()
+        legend.write_bytes(old + b"\n")
+        self.assertIn("凡例", self.pipeline("numeric", 18, *settings, start=4, fail=True))
+        legend.write_bytes(old)
+        raster = dst / "work/value_hires.tif"
+        old = raster.read_bytes()
+        raster.write_bytes(b"wrong raster")
+        self.assertIn("Step 3", self.pipeline("numeric", 18, *settings, start=5, fail=True))
+        raster.write_bytes(old)
+
+        # ファイル名・対象列・件数・ファイルサイズが同じでも DBF の値は変わる。
+        with ogr.Open(str(source), 1) as ds:
+            layer = ds.GetLayer()
+            for feat in layer:
+                if feat.GetField("measure"):
+                    feat.SetField("measure", 2.5)
+                    layer.SetFeature(feat)
+        error = self.pipeline("numeric", 18, *settings, "RESUME=true", start=4, fail=True)
+        self.assertIn("原典", error)
+        self.pipeline("numeric", 18, *settings, "RESUME=true")
+        with gdal.Open(str(raster)) as ds:
+            self.assertEqual(ds.ReadAsArray().max(), 2.5)
+        tiles = read_tiles(dst / "tiles", 18)
+        self.assertEqual({tuple(pixel) for tile in tiles.values() for pixel in
+                          np.unique(tile.reshape(-1, 4), axis=0) if pixel[3]},
+                         {(0, 0, 0, 255), (0, 0, 250, 255)})
+        self.assertEqual(json.loads(tj.read_bytes())["datapng"]["numeric"]["factor"], .01)
+        self.pipeline("numeric", 18, *settings, end=1)
+        self.assertIn("Step 2", self.pipeline("numeric", 18, *settings, start=5, fail=True))
+
+    def test_resume_interrupted_tiling_matches_clean_run(self):
+        make_grid(self.root / "data/grid.shp", (-25000, -95000), 5)
+        dst = self.pipeline("numeric", 18)
+        folder = dst / "tiles"
+        expected = {z: read_tiles(folder, z, exact=True) for z in (17, 18)}
+        meta = json.loads((folder / "tiles.json").read_bytes())
+        kept = next((folder / "18").glob("*/*.png"))
+        shutil.copyfile(kept, dst / "kept.png")
+        # gdal raster tile が最初の1枚を書いたところで終了する。
+        interrupt = f"""gdal() {{
+  if [[ "$1" == raster && "$2" == tile ]]; then
+    mkdir -p "$TILES_DIR/{kept.parent.relative_to(folder).as_posix()}"
+    cp "$OUT_DIR/kept.png" "$TILES_DIR/{kept.relative_to(folder).as_posix()}"
+    return 73
+  fi
+  command gdal "$@"
+}}"""
+        self.pipeline("numeric", 18, interrupt, start=4, fail=True)
+        self.assertEqual(list(folder.glob("*/*/*.png")), [kept])
+        os.utime(kept, (1000000000, 1000000000))
+        stamp = kept.stat().st_mtime_ns
+        self.assertIn("Step 4", self.pipeline("numeric", 18, start=5, fail=True))
+        self.assertFalse((folder / "tiles.json").exists())
+        self.pipeline("numeric", 18, "RESUME=true", start=4)
+        self.assertEqual(kept.stat().st_mtime_ns, stamp)
+        for z, tiles in expected.items():
+            actual = read_tiles(folder, z, exact=True)
+            self.assertEqual(actual.keys(), tiles.keys())
+            for key, tile in tiles.items():
+                np.testing.assert_array_equal(actual[key], tile)
+        self.assertEqual(json.loads((folder / "tiles.json").read_bytes()), meta)
+        subprocess.run([sys.executable, "tools/validate_tiles.py", "output/numeric/tiles"],
+                       cwd=self.root, check=True)
+        # Step 5 の再実行が書き出し前に止まった場合も、前回のファイルを完成品として使わない。
+        self.pipeline("numeric", 18, "DATASET_NAME=updated", "run() { return 73; }", start=5, fail=True)
+        self.check_incomplete_output(5)
+        self.pipeline("numeric", 18, "DATASET_NAME=updated", start=5)
+        self.assertEqual(json.loads((folder / "tiles.json").read_bytes())["name"], "updated")
+        kept.unlink()
+        self.assertIn("Step 4", self.pipeline("numeric", 18, start=5, fail=True))
+        self.check_incomplete_output(4)
+
+    def check_incomplete_output(self, step):
+        for cmd in (["tools/validate_tiles.py", "output/numeric/tiles"],
+                    ["tools/pack_pmtiles.py", "output", "packed"]):
+            failed = subprocess.run([sys.executable, *cmd], cwd=self.root, check=False, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+            self.assertNotEqual(failed.returncode, 0, failed.stdout)
+            self.assertIn(f"Step {step}", failed.stdout)
+
     def test_integer_duration_and_null(self):
         make_grid(self.root / "data/grid.shp", (-25000, -95000), 5,
                   codes=lambda col, row: col, as_integer=True)
@@ -273,6 +458,94 @@ class ProjectedGrid(unittest.TestCase):
             self.assertEqual(values[-1, 0], 1)
             self.assertEqual(values[-1, 8], 2)
             self.assertEqual(values[SIDE - 1 - HOLE[1], HOLE[0]], -1)
+
+    def test_conflicting_quantities_and_ranks_stop_before_conversion(self):
+        for filename, value in (("a", 1), ("b", 2)):
+            make_grid(self.root / f"data/{filename}.shp", (-25000, -95000), 5,
+                      codes=lambda col, row, value=value: value if col else 0, as_integer=True)
+        for kind, mode in (("quantity", "numeric"), ("quantity", "palette"), ("rank", "palette")):
+            with self.subTest(kind=kind, mode=mode):
+                error = self.pipeline(mode, 18, f"VALUE_KIND={kind}", fail=True)
+                for text in ("値が競合", "a.shp", "b.shp", "FID=", "値=1", "値=2"):
+                    self.assertIn(text, error)
+
+    def test_missing_geometry_is_not_a_missing_value(self):
+        path = self.root / "data/source.shp"
+        make_grid(path, (-25000, -95000), 5, codes=lambda col, row: 1, as_integer=True)
+        with ogr.Open(str(path), 1) as ds:
+            layer = ds.GetLayer()
+            for value in (None, 0, 2, 2):
+                feature = ogr.Feature(layer.GetLayerDefn())
+                if value is not None:
+                    feature.SetField("measure", value)
+                layer.CreateFeature(feature)
+        for kind, mode, count in (("quantity", "numeric", 3), ("rank", "palette", 2)):
+            error = self.pipeline(mode, 18, f"VALUE_KIND={kind}", fail=True)
+            for text in ("source.shp", "図形がない", f"計 {count} 件", "FID=258", "FID=259", "NULL 値 2 件"):
+                self.assertIn(text, error)
+            self.assertEqual("FID=257" in error, kind == "quantity")
+            self.assertNotIn("FID=256", error)
+
+    def test_mixed_unsupported_format(self):
+        make_grid(self.root / "data/grid.shp", (-25000, -95000), 5)
+        make_grid(self.root / "adjacent.shp", (-24920, -95000), 5)
+        gdal.VectorTranslate(str(self.root / "data/adjacent.gml"), str(self.root / "adjacent.shp"), format="GML")
+        error = self.pipeline("numeric", 18, fail=True)
+        self.assertIn("adjacent.gml", error)
+        self.assertIn("事前変換", error)
+        dst = self.pipeline("numeric", 18, "SRC_PATTERN=grid", end=1)
+        self.assertEqual(len(json.loads((dst / "inspect/inputs.json").read_bytes())["files"]), 1)
+
+    def test_conversion_cannot_silently_keep_only_some_features(self):
+        make_grid(self.root / "data/source.shp", (-25000, -95000), 5)
+        # コマンドが正常終了しても先頭200件しか追加しなかった場合を再現する。
+        limit = 'ogr2ogr() { command ogr2ogr -limit 200 "$@"; }'
+        error = self.pipeline("numeric", 18, limit, end=2, fail=True)
+        self.assertIn("source.shp の有効件数 255 件に対し、変換後は 200 件", error)
+        self.assertIn("Step 2", self.pipeline("numeric", 18, start=3, fail=True))
+
+    def test_collapsed_polygon_cannot_pass_by_count_alone(self):
+        path = self.root / "data/source.shp"
+        make_grid(path, (-25000, -95000), 5, codes=lambda col, row: 1.5)
+        with ogr.Open(str(path), 1) as ds:
+            layer = ds.GetLayer()
+            feature = ogr.Feature(layer.GetLayerDefn())
+            feature.SetField("measure", 2.5)
+            feature.SetGeometry(ogr.CreateGeometryFromWkt(
+                "POLYGON ((-24920 -95000,-24915 -95000,-24910 -95000,-24920 -95000))"))
+            layer.CreateFeature(feature)
+        error = self.pipeline("numeric", 18, "MESH_SIZE=5", end=2, fail=True)
+        self.assertIn("source.shp", error)
+        self.assertIn("面積のあるポリゴンが残らない地物が 1 件", error)
+        self.assertIn("prepared の FID=", error)
+
+    def test_unsupported_geopackage_column(self):
+        src = self.root / "grid.shp"
+        make_grid(src, (-25000, -95000), 5)
+        gdal.VectorTranslate(str(self.root / "data/input.gpkg"), str(src), format="GPKG",
+                             layerCreationOptions=["GEOMETRY_NAME=geom"])
+        error = self.pipeline("numeric", 18, fail=True)
+        self.assertIn("input.gpkg", error)
+        self.assertIn("geometry", error)
+        self.assertIn("事前変換", error)
+
+    def test_rank_ignores_transparent_shapes_and_reports_equal_overlap(self):
+        for name in ("a", "b"):
+            make_grid(self.root / f"data/{name}.shp", (-25000, -95000), 5,
+                      codes=lambda col, row: 1 if col else 0, as_integer=True)
+        with ogr.Open(str(self.root / "data/b.shp"), 1) as ds:
+            layer = ds.GetLayer()
+            for code in (None, 0):
+                feature = ogr.Feature(layer.GetLayerDefn())
+                if code is not None:
+                    feature.SetField("measure", code)
+                layer.CreateFeature(feature)
+        dst = self.pipeline("palette", 18, "VALUE_KIND=rank", end=2)
+        data = json.loads((dst / "inspect/inputs.json").read_bytes())
+        self.assertEqual(data["equal_overlap_pairs"], 239)
+        self.assertIn("239 組", (dst / "inspect/report.md").read_text(encoding="utf-8"))
+        with ogr.Open(str(dst / "work/prepared.gpkg")) as ds:
+            self.assertEqual(ds.GetLayer().GetFeatureCount(), 478)
 
     def test_duplicate_categories(self):
         for i in ("a", "b"):

@@ -1,0 +1,42 @@
+{
+  "ishikawa-saigawa-numeric": {
+    "hazard": "洪水", "indicator": "浸水深", "unit": "m",
+    "tile_type": "numeric", "factor": 0.01, "offset": 0,
+    "points": [[136.579974, 36.56756139], [136.63902551, 36.58851489]]
+  },
+  "ishikawa-saigawa-palette": {
+    "hazard": "洪水", "indicator": "浸水深", "unit": "m",
+    "tile_type": "palette",
+    "points": [[136.579974, 36.56756139], [136.63902551, 36.58851489]]
+  },
+  "ksj-duration-ujigawa": {
+    "hazard": "洪水", "indicator": "浸水継続時間", "unit": "h",
+    "tile_type": "palette",
+    "points": [[133.4358269, 33.54711311], [133.45573694, 33.55341011]]
+  },
+  "ksj-flood-ujigawa": {
+    "hazard": "洪水", "indicator": "浸水深", "unit": "m",
+    "tile_type": "palette",
+    "points": [[133.4358269, 33.54711311], [133.45573694, 33.55341011]]
+  },
+  "nagoya-depth-numeric": {
+    "hazard": "洪水", "indicator": "浸水深", "unit": "m",
+    "tile_type": "numeric", "factor": 0.0001, "offset": 0,
+    "points": [[136.82029992, 35.15865043], [136.85325891, 35.23271809]]
+  },
+  "nagoya-depth-palette": {
+    "hazard": "洪水", "indicator": "浸水深", "unit": "m",
+    "tile_type": "palette",
+    "points": [[136.82029992, 35.15865043], [136.85325891, 35.23271809]]
+  },
+  "nagoya-duration-numeric": {
+    "hazard": "洪水", "indicator": "浸水継続時間", "unit": "min",
+    "tile_type": "numeric", "factor": 0.01, "offset": 0,
+    "points": [[136.92812204, 35.19623847], [136.79628611, 35.18726014]]
+  },
+  "nagoya-duration-palette": {
+    "hazard": "洪水", "indicator": "浸水継続時間", "unit": "min",
+    "tile_type": "palette",
+    "points": [[136.92812204, 35.19623847], [136.79628611, 35.18726014]]
+  }
+}

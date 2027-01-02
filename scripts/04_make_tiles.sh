@@ -13,6 +13,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 load_config "${1:-}"
 require_cmd gdal
 require_python_gdal
+tile_action="$(pipeline_state start 4)"
 [[ "$TILE_RESAMPLING" == "near" || "$TILE_RESAMPLING" == "nearest" ]] \
   || die "値と階級を保持するため TILE_RESAMPLING は near を指定すること"
 [[ "$TILE_FORMAT" == "png" ]] || die "パレット・数値タイルには TILE_FORMAT=png を指定すること"
@@ -56,15 +57,19 @@ tile_args=(
   --resampling nearest --overview-resampling nearest
   --num-threads "$PROCESSES" --webviewer none --skip-blank
 )
-if [[ "$RESUME" == "true" ]]; then
+if [[ "$tile_action" == resume ]]; then
   tile_args+=(--resume)
+  rm -f "$TILES_DIR/tiles.json" "$TILES_DIR/legend.json"
 else
   rm -rf "$TILES_DIR"
 fi
 mkdir -p "$TILES_DIR"
+# 前の世代を取り除いてから、同じ条件で中断・再開できるようにする。
+pipeline_state ready 4
 run gdal raster tile "${tile_args[@]}" "$RGBA" "$TILES_DIR"
 
 n="$(find "$TILES_DIR" -name "*.${TILE_FORMAT}" | wc -l)"
 [[ "$n" -gt 0 ]] || die "有効な PNG タイルが無い"
 size="$(du -sh "$TILES_DIR" | cut -f1)"
+pipeline_state finish 4
 log "完了: $n タイル / $size （$TILES_DIR）"

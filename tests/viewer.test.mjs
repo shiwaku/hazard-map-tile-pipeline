@@ -88,6 +88,26 @@ test('時間区分を時刻と混同せず、量・単位の確度・区分を�
   assert.match(popupHtml(d, hit), /<b>0\.001<\/b>.*想定震度/)
 })
 
+test('標準メッシュの浸水開始時間は凡例と地点照会で同じ起点を示す', () => {
+  const d = structuredClone(data)
+  d.tilejson.indicator = {
+    hazard: '津波', name: '浸水開始時間', representation: 'quantity', unit: '分',
+    time_reference: '水面変動発生から', unit_status: 'documented',
+  }
+  d.tilejson.datapng = { tile_type: 'palette', value_kind: 'depth', value_field: '浸水開始時間' }
+  d.legend = { indicator: d.tilejson.indicator, items: [
+    { r: 0, g: 0, b: 1, rank: 1, title: '10分未満' },
+    { r: 0, g: 0, b: 2, rank: 2, title: '10分以上' },
+  ] }
+  for (const html of [indicatorMarkup(d), popupHtml(d, hit)]) {
+    assert.match(html, /浸水開始時間（分）/)
+    assert.match(html, /水面変動発生から/)
+    assert.doesNotMatch(html, /浸水継続時間|発災から/)
+  }
+  assert.match(popupHtml(d, hit), /10分未満/)
+  assert.match(popupHtml(d, { ...hit, b: 2 }), /10分以上/)
+})
+
 test('地点照会は最大ズームのタイルを取得する', async () => {
   const previous = globalThis.Image
   let url

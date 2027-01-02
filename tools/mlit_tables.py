@@ -40,17 +40,50 @@ class Table:
 
     @property
     def unit(self):
-        if self.field.endswith("時間"):
-            return "分"
-        if self.field.endswith("流速"):
-            return "m/s"
-        return "" if self.columns == RISK else "m"
+        return field_unit(self.field)
 
     @property
     def time_reference(self):
-        if self.field == DURATION:
-            return "浸水深0.5m以上の継続時間"
-        return f"{ORIGINS[self.hazard]}から" if self.unit == "分" else ""
+        return time_reference(self.hazard, self.field)
+
+
+def field_unit(field):
+    if field.endswith("時間"):
+        return "分"
+    if field.endswith("流速"):
+        return "m/s"
+    return "" if field in RISK else "m"
+
+
+def time_reference(hazard, field):
+    if field == DURATION:
+        return "浸水深0.5m以上の継続時間"
+    return f"{ORIGINS[hazard]}から" if field.endswith("時間") else ""
+
+
+def check_labels(hazard, field, name, reference):
+    """標準列に別の指標や起点を上書きさせない。表記上の差は header と同じ規則で扱う。"""
+    origin = time_reference(hazard, field)
+    labels = {field}
+    if field == DURATION:
+        labels.update(("浸水継続時間", origin))
+    label = header(name)
+    # 括弧内に別の指標や起点があると、本体だけの照合では取り違えを見落とす。
+    if match := re.fullmatch(r"([^()]+)\(([^()]+)\)", label):
+        base, note = match.groups()
+        if (re.fullmatch(r"(?:ケース|CASE|BP)[0-9]+", note, re.IGNORECASE)
+                or note == "最大包絡" or note == field_unit(field)
+                or note.replace("時から", "から") == origin
+                or (field == DURATION and note in ("0.5m以上", "浸水深0.5m以上"))):
+            label = base
+    problems = []
+    if name and label not in labels:
+        problems.append(f"INDICATOR_NAME={name!r}（標準の指標 {field!r}）")
+    if origin and reference and (not isinstance(reference, str) or header(reference).replace("時から", "から") != origin):
+        problems.append(f"TIME_REFERENCE={reference!r}（標準の時間の基準 {origin!r}）")
+    if problems:
+        raise ValueError(f"{hazard} の選択列 VALUE_FIELD={field!r} と一致しません。"
+                         + "、".join(problems) + "。該当する指定を省略するか、原典に合わせて修正してください")
 
 
 def table_for(filename, hazard, requested="auto"):

@@ -10,8 +10,10 @@ MLIT_FILE="MAXALL/MAXALL_CSV/MAXALL.CSV"  # SRC_DIR からの相対パス
 # MLIT_FILE="MAXALL/MAXALL_SHAPE/MAXALL_*.SHP"  # 2次または3次メッシュ分割版
 # 同じフォルダに METADATA.CSV があれば自動で照合する。
 
+# 指標名と時間の起点は選択列から決まる。異なる指定は入力検査で停止する。
 VALUE_FIELD="auto"
 TILE_TYPE="auto"               # 量は数値、浸水頻度コードはパレット
+# RESUME=true                  # 同じ条件で --from 4 からタイル生成を再開するときだけ指定
 # 浸水深を色分けする場合は、次の2行を併せて指定する。
 # TILE_TYPE="palette"
 # RANK_DEF="colors/water-depth-6rank.json"

@@ -2,6 +2,8 @@
 
 import csv
 import math
+import re
+import unicodedata
 from itertools import pairwise
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -76,6 +78,24 @@ def positive(key, value):
     except (ValueError, TypeError):
         pass
     raise ValueError(f"FORCING_{key} には正の有限値が必要")
+
+
+def check_scenarios(scenario, forcing_scenario):
+    """明示された降雨規模だけを比較する。地域名などの自由記述から規模を推測しない。"""
+    def scale(label):
+        if not isinstance(label, str):
+            raise TypeError("SCENARIO と FORCING_SCENARIO は文字列で指定してください")
+        text = "".join(unicodedata.normalize("NFKC", label).split())
+        planned = "計画規模" in text or "計画降雨" in text
+        maximum = bool(re.search(r"想定(?:し[得う]る)?最大(?:規模|降雨|$|\()", text))
+        if planned != maximum:
+            return "計画規模" if planned else "想定最大規模"
+        return None
+
+    left, right = scale(scenario), scale(forcing_scenario)
+    if left and right and left != right:
+        raise ValueError(f"想定規模が矛盾しています。SCENARIO={scenario!r}、FORCING_SCENARIO={forcing_scenario!r}。"
+                         "原典と公表図を照合し、設定ファイルの該当する想定規模を修正してください")
 
 
 def check_forcing(scenario, region, duration, area, rainfall, source, one_hour=""):

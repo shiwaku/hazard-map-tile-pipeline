@@ -208,6 +208,39 @@ class InputTests(unittest.TestCase):
                 self.assertFalse((self.out / "mlit.gpkg").exists())
                 self.assertFalse((self.out / "inputs.json").exists())
 
+    def test_incompatible_rainfall_is_rejected_during_inspection(self):
+        forcing = ("--forcing", "想定最大規模", "北陸", "48", "unknown", "860", "https://example.com/rain", "")
+        indicator = ("--indicator", "洪水", "", "", "", "", "")
+        with self.assertRaisesRegex(SystemExit, "SCENARIO=.*計画規模.*FORCING_SCENARIO=.*想定最大規模"):
+            self.inspect("MAXALL.CSV", "洪水", *indicator, "計画規模", *forcing)
+        self.assertFalse((self.out / "inputs.json").exists())
+        result = self.inspect("MAXALL.CSV", "洪水", *indicator, "想定最大規模（河川別）", *forcing)
+        self.assertIsNone(result["forcing"]["area_km2"])
+        self.assertEqual(result["forcing"]["rainfall_mm"], 860)
+        self.assertEqual(result["indicator"]["scenario"], "想定最大規模（河川別）")
+
+    def test_standard_labels_and_time_origin(self):
+        path = self.src / "CASE001_TIME.CSV"
+        write_table(path, TIME, [[CODE, 12, .51, 25, *([""] * 8), *P]])
+        for label, origin in (("浸水継続時間", "発災から"), ("最大浸水深発生時間", ""),
+                              ("浸水開始時間", "地震発生から"), ("浸水開始時間（発災から）", ""),
+                            ("浸水開始時間（浸水継続時間）", ""), ("浸水開始時間（秒）", "")):
+            with self.subTest(label=label, origin=origin), self.assertRaises(SystemExit) as cm:
+                self.inspect(path.name, "津波", "--indicator", "津波", label, "", origin, "", "", "")
+            message = str(cm.exception)
+            self.assertIn("VALUE_FIELD='浸水開始時間'", message)
+            if label != "浸水開始時間":
+                self.assertIn(f"INDICATOR_NAME='{label}'", message)
+            if origin:
+                self.assertIn(f"TIME_REFERENCE='{origin}'", message)
+                self.assertIn("水面変動発生から", message)
+        for label in ("浸水開始時間（ケース１）", "浸水開始時間 (分)", "浸水開始時間（水面変動発生から）"):
+            with self.subTest(label=label):
+                result = self.inspect(path.name, "津波", "--indicator", "津波", label, "",
+                                      "水面変動発生時から", "", "", "")
+                self.assertEqual(result["indicator"]["name"], label)
+                self.assertEqual(result["indicator"]["time_reference"], "水面変動発生時から")
+
     def test_prevent_cross_selection(self):
         for flags in (("--pattern", "MAXALL"), ("--value-field", "地盤高"), ("--value-kind", "rank"),
                       ("--unit", "分"), ("--mesh-size", "25"), ("--srs", "EPSG:6677")):
@@ -282,8 +315,18 @@ class InputTests(unittest.TestCase):
         (self.src / "MAXALL_CONTOUR.SHP").touch()
         for directory in ("scripts", "tools", "colors"):
             shutil.copytree(ROOT / directory, self.root / directory)
+        shutil.copytree(ROOT / "data/reference", self.src / "reference")
+        legend = {"id": "start", "unit": "分", "ranks": [
+            {"rank": 1, "min": 0, "max": 10, "title": "10分未満", "rgb": [0, 0, 1]},
+            {"rank": 2, "min": 10, "title": "10分以上", "rgb": [0, 0, 2]}]}
+        (self.root / "colors/start.json").write_text(json.dumps(legend), encoding="utf-8")
+        write_table(self.src / "CASE001_TIME.CSV", TIME, [[CODE, 12, .51, 25, *([""] * 8), *P],
+                                                         [NEXT, 9, .51, 25, *([""] * 8), *Q]])
         for name, field, extras in [
-            ("flood", "MAXALL.CSV", ""),
+            ("flood", "MAXALL.CSV", ("SCENARIO=想定最大規模（河川別）\nFORCING_SCENARIO=想定最大規模\n"
+             "FORCING_REGION=北陸\nFORCING_DURATION_HR=48\nFORCING_AREA_KM2=unknown\n"
+             "FORCING_RAINFALL_MM=860\nFORCING_SOURCE=https://example.com/rain")),
+            ("start", "CASE001_TIME.CSV", "HAZARD_TYPE=津波\nTILE_TYPE=palette\nRANK_DEF=colors/start.json"),
             ("risk", "RISKMAP_ALL.CSV", "RANK_DEF=colors/mlit-flood-frequency.json"),
             ("duration", "MAXALL_TIME.CSV", ""),
         ]:
@@ -313,17 +356,32 @@ class InputTests(unittest.TestCase):
         self.assertIn("入力検査時と異なります", changed.stdout)
 
         subprocess.run([sys.executable, "tools/pack_pmtiles.py", "output", "site"], check=True, cwd=self.root)
-        for name, values in [("flood", (61, 0)), ("risk", (7, 1)), ("duration", (0, None))]:
+        for name, values in [("flood", (61, 0)), ("start", (2, 1)), ("risk", (7, 1)), ("duration", (0, None))]:
             archive = Reader(MemorySource((self.root / "site" / f"{name}.pmtiles").read_bytes()))
             meta = archive.metadata()
             self.assertEqual(meta["mlit"]["division"], 200)
             self.assertNotIn(str(self.src), json.dumps(meta, ensure_ascii=False))
+            dst = self.root / "output" / name
+            report = (dst / "inspect/report.md").read_text(encoding="utf-8")
+            tilejson = json.loads((dst / "tiles/tiles.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["indicator"], tilejson["indicator"])
             if name == "flood":
                 self.assertEqual(meta["datapng"]["numeric"]["factor"], 0.001)
+                self.assertIn("想定最大規模（河川別）", report)
+                self.assertEqual(meta["forcing"], tilejson["forcing"])
+                self.assertIsNone(meta["forcing"]["area_km2"])
+                self.assertEqual(meta["forcing"]["rainfall_mm"], 860)
             elif name == "duration":
                 self.assertEqual(meta["datapng"]["numeric"]["unit"], "分")
                 self.assertEqual(meta["datapng"]["numeric"]["factor"], 1)
             else:
+                self.assertEqual(meta["indicator"], meta["legend"]["indicator"])
+                if name == "start":
+                    self.assertEqual(meta["indicator"]["name"], "浸水開始時間")
+                    self.assertEqual(meta["indicator"]["time_reference"], "水面変動発生から")
+                    self.assertIn("水面変動発生から", report)
+                    self.assertIn("浸水開始時間", report)
+                    self.assertEqual(meta["legend"], json.loads((dst / "tiles/legend.json").read_bytes()))
                 codes = {int(item["value"], 16): item["rank"] for item in meta["legend"]["items"]}
             for coords, expected in zip((P, Q), values, strict=True):
                 lon = (coords[0] + coords[2]) / 2
@@ -342,7 +400,7 @@ class InputTests(unittest.TestCase):
                     self.assertEqual(alpha, 0)
                     continue
                 self.assertEqual(alpha, 255)
-                self.assertEqual(codes[rgb] if name == "risk" else rgb, expected)
+                self.assertEqual(codes[rgb] if name in ("risk", "start") else rgb, expected)
 
 
 if __name__ == "__main__":
